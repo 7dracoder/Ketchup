@@ -1,0 +1,224 @@
+"""The paid plan, sold through a hosted Whop checkout and unlocked by a webhook.
+
+    POST /billing/checkout   (signed in or guest)  -> {"purchase_url"}
+    POST /webhooks/whop      payment.succeeded     -> the player's plan becomes Pro
+
+The checkout carries our own player id in `metadata.user_id`; payments made
+from it inherit that metadata, so the webhook knows whom to unlock. Webhooks
+are verified (Standard Webhooks: HMAC-SHA256 over "id.timestamp.body", keyed
+with the UTF-8 bytes of the whole ws_ secret) against the raw body before any
+JSON is parsed, and replays outside 5 minutes are refused.
+
+Settings (environment):
+
+    WHOP_ENVIRONMENT      sandbox (default) or production
+    WHOP_API_KEY          the account API key (server only)
+    WHOP_COMPANY_ID       biz_... that owns the plan (accounts.me returns it)
+    WHOP_WEBHOOK_SECRET   ws_... from Developer > Webhooks
+    WHOP_VARIANT_ID       optional existing one-time Rival Pass variant
+    PRO_PRICE             one-time price in USD (default 4.99)
+    PRO_TITLE             what the checkout says (default "Pro")
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import os
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+ENVIRONMENT = os.environ.get("WHOP_ENVIRONMENT", "sandbox").strip().lower()
+API_BASE = os.environ.get(
+    "WHOP_BILLING_API_BASE",
+    "https://api.whop.com/api/v1" if ENVIRONMENT == "production" else "https://sandbox-api.whop.com/api/v1",
+).rstrip("/")
+SITE_BASE = "https://whop.com" if ENVIRONMENT == "production" else "https://sandbox.whop.com"
+API_KEY = os.environ.get("WHOP_API_KEY", "")
+COMPANY_ID = os.environ.get("WHOP_COMPANY_ID", "")
+WEBHOOK_SECRET = os.environ.get("WHOP_WEBHOOK_SECRET", "")
+VARIANT_ID = os.environ.get("WHOP_VARIANT_ID", "")
+PRICE = float(os.environ.get("PRO_PRICE", "4.99"))
+TITLE = os.environ.get("PRO_TITLE", "Ketchup Rival Pass")
+TOLERANCE_SECONDS = 300
+
+_lock = threading.Lock()
+
+
+def enabled() -> bool:
+    return bool(API_KEY and COMPANY_ID)
+
+
+def checkout_ready() -> bool:
+    return enabled() and (ENVIRONMENT == "sandbox" or bool(WEBHOOK_SECRET))
+
+
+class BillingError(RuntimeError):
+    pass
+
+
+# ---------------------------------------------------------------- who has paid
+
+
+class Entitlements:
+    """One small JSON file: player id -> how they got Pro."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+
+    def _load(self) -> dict[str, Any]:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def has(self, user_id: str | None) -> bool:
+        return bool(user_id) and user_id in self._load()
+
+    def grant(self, user_id: str, record: dict[str, Any]) -> bool:
+        """Returns False when this payment was already applied (webhooks can repeat)."""
+        with _lock:
+            data = self._load()
+            if data.get(user_id, {}).get("payment_id") == record.get("payment_id"):
+                return False
+            data[user_id] = {**record, "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            tmp.replace(self.path)
+            return True
+
+    def move(self, from_id: str, to_id: str) -> None:
+        with _lock:
+            data = self._load()
+            if from_id in data and to_id not in data:
+                data[to_id] = data.pop(from_id)
+                tmp = self.path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+                tmp.replace(self.path)
+
+
+# ---------------------------------------------------------------- checkout
+
+
+def checkout_body(user_id: str, redirect_url: str) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "account_id": COMPANY_ID,
+        "mode": "payment",
+        "metadata": {"user_id": user_id},
+    }
+    if VARIANT_ID:
+        body["variant_id"] = VARIANT_ID
+    else:
+        body["variant"] = {
+            "account_id": COMPANY_ID,
+            "currency": "usd",
+            "initial_price": PRICE,
+            "billing_type": "one_time",
+            "title": TITLE,
+        }
+    if redirect_url.startswith("https://"):
+        body["redirect_url"] = redirect_url
+    return body
+
+
+async def create_checkout(user_id: str, redirect_url: str, *, client: httpx.AsyncClient | None = None) -> str:
+    """Create a hosted checkout for this player and return the URL to send them to."""
+    if not enabled():
+        raise BillingError("Upgrades aren't set up on this server.")
+    owns = client is None
+    client = client or httpx.AsyncClient(timeout=15.0)
+    try:
+        reply = await client.post(
+            f"{API_BASE}/checkout_configurations",
+            json=checkout_body(user_id, redirect_url),
+            headers={"Authorization": f"Bearer {API_KEY}", "Accept": "application/json"},
+        )
+    except Exception as problem:
+        raise BillingError(f"Couldn't reach checkout ({type(problem).__name__}).") from problem
+    finally:
+        if owns:
+            await client.aclose()
+    if reply.status_code >= 400:
+        try:
+            detail = str((reply.json().get("error") or {}).get("message", ""))[:200]
+        except ValueError:
+            detail = ""
+        print(f"[billing] Checkout create failed: HTTP {reply.status_code} {detail}")
+        raise BillingError("Checkout couldn't be started. Try again in a moment.")
+    url = str(reply.json().get("purchase_url") or "")
+    if not url:
+        raise BillingError("Checkout didn't return a link.")
+    return url if url.startswith("http") else f"{SITE_BASE}{url if url.startswith('/') else '/' + url}"
+
+
+# ---------------------------------------------------------------- webhooks
+
+
+def sign(secret: str, msg_id: str, timestamp: str, body: bytes) -> str:
+    signed = f"{msg_id}.{timestamp}.".encode("utf-8") + body
+    return "v1," + base64.b64encode(hmac.new(secret.encode("utf-8"), signed, hashlib.sha256).digest()).decode("ascii")
+
+
+def verify(headers: dict[str, str], body: bytes, *, secret: str | None = None, now: float | None = None,
+           check_time: bool = True) -> dict[str, Any]:
+    """Check a webhook against its raw body and return the parsed event. Raises BillingError."""
+    secret = secret if secret is not None else WEBHOOK_SECRET
+    if not secret:
+        raise BillingError("No webhook secret configured.")
+    h = {k.lower(): v for k, v in headers.items()}
+    msg_id, timestamp, signatures = h.get("webhook-id", ""), h.get("webhook-timestamp", ""), h.get("webhook-signature", "")
+    if not (msg_id and timestamp and signatures):
+        raise BillingError("Missing webhook headers.")
+    if check_time:
+        try:
+            age = abs((now if now is not None else time.time()) - int(timestamp))
+        except ValueError as problem:
+            raise BillingError("Bad webhook timestamp.") from problem
+        if age > TOLERANCE_SECONDS:
+            raise BillingError("Webhook timestamp is too old.")
+    expected = sign(secret, msg_id, timestamp, body)
+    if not any(hmac.compare_digest(expected, s) for s in signatures.split()):
+        raise BillingError("Webhook signature doesn't match.")
+    try:
+        event = json.loads(body)
+    except ValueError as problem:
+        raise BillingError("Webhook body isn't JSON.") from problem
+    if not isinstance(event, dict):
+        raise BillingError("Webhook body isn't an object.")
+    return event
+
+
+def _find_user_id(node: Any, depth: int = 0) -> str | None:
+    """Our player id from the payment's metadata, wherever the payload nests it."""
+    if depth > 4 or not isinstance(node, dict):
+        return None
+    meta = node.get("metadata")
+    if isinstance(meta, dict) and isinstance(meta.get("user_id"), str) and meta["user_id"]:
+        return meta["user_id"]
+    for value in node.values():
+        found = _find_user_id(value, depth + 1)
+        if found:
+            return found
+    return None
+
+
+def handle(event: dict[str, Any], entitlements: Entitlements) -> dict[str, Any]:
+    """Apply one verified event. Returns what happened, for the response and the log."""
+    kind = event.get("type")
+    data = event.get("data") if isinstance(event.get("data"), dict) else {}
+    if kind != "payment.succeeded":
+        return {"handled": False, "type": kind}
+    user_id = _find_user_id(data)
+    if not user_id:
+        print(f"[billing] payment.succeeded {data.get('id')} has no metadata.user_id; nothing unlocked.")
+        return {"handled": False, "reason": "no user id in metadata"}
+    fresh = entitlements.grant(user_id, {"plan": "pro", "payment_id": data.get("id"), "event_id": event.get("id")})
+    print(f"[billing] Pro unlocked for {user_id} by payment {data.get('id')}{'' if fresh else ' (repeat)'}.")
+    return {"handled": True, "user_id": user_id, "repeat": not fresh}

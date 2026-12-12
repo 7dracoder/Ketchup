@@ -1,0 +1,73 @@
+{
+  "type": "setup",
+  "match_id": "signal-duel-example",
+  "game": "signal-duel",
+  "about": "Choose one of three signals simultaneously against the rival. Flare beats Echo, Echo beats Shield, and Shield beats Flare.",
+  "mode": "live",
+  "goal": "Counter repeated player habits and keep the match close.",
+  "plan": {
+    "rounds": 7,
+    "break_every": 0,
+    "break_seconds": 0,
+    "update_seconds": 10
+  },
+  "lists": {
+    "moves": [
+      "flare",
+      "echo",
+      "shield"
+    ]
+  },
+  "npcs": {
+    "rival": {
+      "about": "The player’s opponent.",
+      "decisions": {
+        "signal": {
+          "when": "Choose one signal for the round.",
+          "options": {
+            "flare": "Beats Echo.",
+            "echo": "Beats Shield.",
+            "shield": "Beats Flare."
+          }
+        }
+      }
+    }
+  },
+  "events": {
+    "signal_played": {
+      "about": "The player revealed a signal.",
+      "fields": {
+        "signal": "moves"
+      }
+    }
+  },
+  "facts": {
+    "last_signal": [
+      "flare",
+      "echo",
+      "shield",
+      "none"
+    ]
+  },
+  "default_behaviour": {
+    "version": 1,
+    "npcs": {
+      "rival": {
+        "decisions": {
+          "signal": {
+            "flare": {
+              "base": 1
+            },
+            "echo": {
+              "base": 1
+            },
+            "shield": {
+              "base": 1
+            }
+          }
+        },
+        "rules": []
+      }
+    }
+  }
+}

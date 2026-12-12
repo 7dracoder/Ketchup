@@ -1,0 +1,18 @@
+{
+  "name": "ketchup-playtest",
+  "private": true,
+  "type": "module",
+  "description": "Ketchup arcade smoke tests and tennis rival playtests for String Browser and local Chrome.",
+  "scripts": {
+    "bots": "node bots.mjs",
+    "bots:local": "node bots.mjs --local",
+    "smoke": "node smoke.mjs",
+    "smoke:local": "node smoke.mjs --local"
+  },
+  "dependencies": {
+    "playwright-core": "^1.49.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

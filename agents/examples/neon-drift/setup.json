@@ -1,0 +1,84 @@
+{
+  "type": "setup",
+  "match_id": "neon-drift-example",
+  "game": "neon-drift",
+  "mode": "live",
+  "about": "Race a rival through three heats. Steer across lanes, avoid road barriers, and hit boost pads. The first kart across the finish wins the heat.",
+  "goal": "Respond to recurring player habits while keeping every round competitive.",
+  "plan": {
+    "rounds": 3,
+    "break_every": 0,
+    "break_seconds": 0,
+    "update_seconds": 10
+  },
+  "npcs": {
+    "rival": {
+      "about": "The competing bot.",
+      "decisions": {
+        "pace": {
+          "when": "Choose an approach at the start of each round.",
+          "options": {
+            "balanced": "Use a consistent speed through the heat.",
+            "fast_start": "Build an early lead and slow near the finish.",
+            "late_charge": "Start slower and accelerate on the last stretch."
+          }
+        }
+      }
+    }
+  },
+  "events": {
+    "drive": {
+      "about": "A player action during the round.",
+      "fields": {
+        "lane": [
+          "left",
+          "middle",
+          "right"
+        ],
+        "pedal": [
+          "coast",
+          "brake"
+        ]
+      }
+    },
+    "rival_plan": {
+      "about": "The approach selected by the rival.",
+      "fields": {
+        "pace": [
+          "balanced",
+          "fast_start",
+          "late_charge"
+        ]
+      }
+    }
+  },
+  "facts": {
+    "last_zone": [
+      "left",
+      "middle",
+      "right",
+      "none"
+    ]
+  },
+  "default_behaviour": {
+    "version": 1,
+    "npcs": {
+      "rival": {
+        "decisions": {
+          "pace": {
+            "balanced": {
+              "base": 1
+            },
+            "fast_start": {
+              "base": 1
+            },
+            "late_charge": {
+              "base": 1
+            }
+          }
+        },
+        "rules": []
+      }
+    }
+  }
+}

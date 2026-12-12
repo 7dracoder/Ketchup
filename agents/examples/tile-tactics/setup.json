@@ -1,0 +1,73 @@
+{
+  "type": "setup",
+  "match_id": "tile-tactics-example",
+  "game": "tile-tactics",
+  "about": "Alternate placing marks on a 3-by-3 grid. Win by filling any row, column or diagonal with three of your marks.",
+  "mode": "live",
+  "goal": "Counter repeated player habits and keep the match close.",
+  "plan": {
+    "rounds": 3,
+    "break_every": 0,
+    "break_seconds": 0,
+    "update_seconds": 10
+  },
+  "lists": {
+    "moves": [
+      "center",
+      "corner",
+      "edge"
+    ]
+  },
+  "npcs": {
+    "rival": {
+      "about": "The player’s opponent.",
+      "decisions": {
+        "placement": {
+          "when": "Pick an open square after taking a win or blocking an immediate loss.",
+          "options": {
+            "center": "Prefer the middle square.",
+            "corner": "Prefer an open corner.",
+            "edge": "Prefer an open edge."
+          }
+        }
+      }
+    }
+  },
+  "events": {
+    "tile_played": {
+      "about": "The player placed a mark in a square.",
+      "fields": {
+        "position": "moves"
+      }
+    }
+  },
+  "facts": {
+    "last_position": [
+      "center",
+      "corner",
+      "edge",
+      "none"
+    ]
+  },
+  "default_behaviour": {
+    "version": 1,
+    "npcs": {
+      "rival": {
+        "decisions": {
+          "placement": {
+            "center": {
+              "base": 1
+            },
+            "corner": {
+              "base": 1
+            },
+            "edge": {
+              "base": 1
+            }
+          }
+        },
+        "rules": []
+      }
+    }
+  }
+}

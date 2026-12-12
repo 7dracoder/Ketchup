@@ -1,0 +1,110 @@
+// Typed calls to the agent server's lobby endpoints.
+import { agentHttpBase, getSessionToken, tzOffset, type AccountInfo } from './WhopAccount';
+
+export interface Goal {
+  id: string;
+  title: string;
+  metric: string;
+  target: number;
+}
+
+export interface Milestone {
+  days: number;
+  bonus: number;
+  name: string;
+  earned: boolean;
+}
+
+export interface LedgerEntry {
+  day: string;
+  points: number;
+  why: string;
+}
+
+export interface Progress {
+  points: number;
+  lifetime_points: number;
+  streak: number;
+  best_streak: number;
+  played_today: boolean;
+  rounds: number;
+  wins: number;
+  matches: number;
+  freezes: number;
+  today: { day: string; goal: Goal; progress: number; done: boolean };
+  circuit?: { games: string[]; completed: string[]; bonus: number };
+  next_milestone: { days: number; bonus: number; name: string } | null;
+  milestones: Milestone[];
+  ledger: LedgerEntry[];
+  redeemed: { id: string; status: string; at: string; title?: string; order_id?: string }[];
+}
+
+export interface RivalNote {
+  name: string;
+  label: string;
+  kind: string;
+  value: number;
+  confidence: number;
+}
+
+export interface Rival {
+  notes: RivalNote[];
+  matches: number;
+  updated_at: string | null;
+  locked: boolean;
+}
+
+export interface Reward {
+  id: string;
+  title: string;
+  about: string;
+  cost: number;
+  kind: 'in_game' | 'bilt';
+  mode?: 'live' | 'demo' | 'off';
+  owned?: number;
+  available: boolean;
+  affordable: boolean;
+  why_not: string | null;
+}
+
+export interface LobbyData {
+  account: AccountInfo;
+  progress: Progress | null;
+  rivals: Record<string, Rival>;
+  rewards: Reward[];
+}
+
+
+function headers(json = false): Record<string, string> {
+  const h: Record<string, string> = {};
+  const token = getSessionToken();
+  if (token) h.Authorization = `Bearer ${token}`;
+  if (json) h['Content-Type'] = 'application/json';
+  return h;
+}
+
+export async function fetchLobby(): Promise<LobbyData | null> {
+  const base = agentHttpBase();
+  if (!base) return null;
+  try {
+    const res = await fetch(`${base}/me/progress?tz=${tzOffset()}`, { headers: headers() });
+    return res.ok ? ((await res.json()) as LobbyData) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function redeemReward(id: string): Promise<{ ok: boolean; error?: string; status?: string; progress?: Progress }> {
+  const base = agentHttpBase();
+  if (!base) return { ok: false, error: "Rewards are unavailable in this build." };
+  try {
+    const res = await fetch(`${base}/rewards/redeem?tz=${tzOffset()}`, {
+      method: 'POST',
+      headers: headers(true),
+      body: JSON.stringify({ id }),
+    });
+    return (await res.json()) as { ok: boolean; error?: string; status?: string; progress?: Progress };
+  } catch {
+    return { ok: false, error: "Couldn't reach the server." };
+  }
+}

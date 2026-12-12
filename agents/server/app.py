@@ -1,0 +1,459 @@
+"""The agent server: one socket for the game, one for viewers.
+
+    /ws      the game talks here, in the messages docs/api.md describes
+    /watch   viewers get everything that happens, for the second screen
+    /health  a quick check that the server is up and which parts it has
+    /auth/whop/login, /auth/whop/callback, /me
+             Sign in with Whop and the paid plan (see whop.py)
+    /me/progress, /rewards, /rewards/redeem
+             streaks, the daily goal, points and rewards (progress.py, rewards.py, bilt.py)
+    /screen  the second screen's page, when the folder holds an index.html
+
+Nothing in here knows which game is on the other end.
+"""
+from __future__ import annotations
+
+import asyncio
+import importlib
+import json
+import os
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from html import escape
+
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import bilt, billing, keys, rewards, whop
+from . import claude
+from .profiles import ProfileStore, rival_notes
+from .progress import ProgressStore
+from .contract import check_setup
+from .hub import Hub
+from .interfaces import Adapter, Designer, Watcher, trace_message
+from .session import Parts, Session, Settings
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_SCREEN = "demo/tennis-screen"
+
+# Where each real part lives. Each has a constructor that takes no arguments.
+REAL_PARTS = {
+    "watcher": ("server.watcher", "DecisionsWatcher"),
+    "designer": ("server.designer", "GatewayDesigner"),
+    "adapter": ("server.adapter", "GatewayAdapter"),
+}
+
+
+def _load_part(name: str) -> Any:
+    """Import and build one real part, or say in one line why it is missing."""
+    module_name, class_name = REAL_PARTS[name]
+    try:
+        return getattr(importlib.import_module(module_name), class_name)()
+    except Exception as problem:
+        print(f"[server] Running without the {name} ({module_name}.{class_name}): {type(problem).__name__}: {problem}")
+        return None
+
+
+def create_app(
+    watcher: Watcher | None = None,
+    designer: Designer | None = None,
+    adapter: Adapter | None = None,
+    *,
+    real_parts: bool = True,
+    adapt: bool = True,
+    record: bool = False,
+    reuse_designs: bool = True,
+    data_dir: Path | str | None = None,
+    screen_dir: Path | str | None = None,
+    settings: Settings | None = None,
+) -> FastAPI:
+    """Build the server.
+
+    watcher, designer, adapter: pass your own, as the tests do. Any left as
+        None is loaded from its real module, unless real_parts is False.
+    adapt:   False plays the unchanged baseline. No `strategy_update` is sent.
+    record:  write each match's viewer stream to <data_dir>/streams/.
+    """
+    data = Path(data_dir) if data_dir else ROOT / "data"
+    settings = settings or Settings()
+    settings.adapt = adapt and settings.adapt
+    settings.reuse_designs = reuse_designs and settings.reuse_designs
+    settings.designs_dir = data / "designs"
+    settings.profiles_dir = data / "profiles"
+    settings.progress_dir = data / "progress"
+    progress_store = ProgressStore(settings.progress_dir)
+    profile_store = ProfileStore(settings.profiles_dir)
+    reward_lock = asyncio.Lock()
+    entitlements = billing.Entitlements(data / "entitlements.json")
+    whop.ENTITLEMENTS = entitlements
+
+    def carry_over(guest_id: str | None, user_id: str) -> None:
+        """A guest just signed in: their streak, points, rival notes and Pro move to the real account."""
+        if not guest_id or not guest_id.startswith("guest_") or guest_id == user_id:
+            return
+        try:
+            old, new = progress_store.path(guest_id), progress_store.path(user_id)
+            if old.is_file() and not new.is_file():
+                old.replace(new)
+            old_dir, new_dir = profile_store.folder / guest_id, profile_store.folder / user_id
+            if old_dir.is_dir() and not new_dir.exists():
+                old_dir.replace(new_dir)
+            entitlements.move(guest_id, user_id)
+        except OSError as problem:
+            print(f"[server] Couldn't carry a guest's progress over: {type(problem).__name__}")
+
+    parts = Parts(watcher=watcher, designer=designer, adapter=adapter)
+    if real_parts and settings.adapt:
+        for name in REAL_PARTS:
+            if getattr(parts, name) is None:
+                setattr(parts, name, _load_part(name))
+
+    hub = Hub(record_dir=data / "streams" if record else None)
+    sessions: dict[str, Session] = {}
+    uses_a_key = real_parts and settings.adapt  # only the real parts call a model
+
+    def key_changed(line: str) -> None:
+        """The key ran out and the process moved to the next one. Tell every match that is still going."""
+        for session in sessions.values():
+            if not session.finished():
+                session.trace(trace_message("server", "done", line))
+
+    if uses_a_key:
+        keys.on_notice(key_changed)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        yield
+        for session in sessions.values():
+            session.close()
+        hub.close()
+
+    app = FastAPI(title="Ketchup game server", lifespan=lifespan)
+    # A game's own page can load the side panels from /screen, and that page
+    # is served from another address, so any page may fetch what we serve.
+    # /me is read with an Authorization header, so that header is allowed too.
+    app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "POST"],
+                       allow_headers=["Authorization", "Content-Type"])
+    app.state.hub = hub
+    app.state.sessions = sessions
+    app.state.parts = parts
+    app.state.settings = settings
+
+    print(f"[server] {whop.start_line()}")
+
+    # ------------------------------------------------------------ Sign in with Whop
+
+    def _token_from(request: Request) -> str | None:
+        header = request.headers.get("authorization", "")
+        if header.lower().startswith("bearer "):
+            return header[7:].strip()
+        return request.query_params.get("session")
+
+    @app.get("/auth/whop/login")
+    async def whop_login(return_to: str | None = None, guest: str | None = None):
+        if not whop.enabled():
+            return JSONResponse({"error": "Sign-in is not set up on this server."}, status_code=404)
+        return RedirectResponse(whop.authorize_url(return_to, guest), status_code=302)
+
+    @app.post("/auth/guest")
+    async def guest() -> JSONResponse:
+        if not whop.accounts_on():
+            return JSONResponse({"error": "Accounts are off on this server."}, status_code=404)
+        return JSONResponse({"token": whop.guest_token()})
+
+    @app.get("/auth/whop/callback")
+    async def whop_callback(code: str | None = None, state: str | None = None, error: str | None = None):
+        back = whop.safe_return_to(None)
+        if error or not code or not state:
+            return _sign_in_problem(f"Sign-in was cancelled or failed ({error or 'no code'}).", back)
+        try:
+            token, back, guest_id, user_id = await whop.finish_sign_in(code, state)
+            carry_over(guest_id, user_id)
+        except whop.SignInError as problem:
+            return _sign_in_problem(str(problem), back)
+        except Exception as problem:
+            print(f"[whop] Sign-in failed: {type(problem).__name__}")
+            return _sign_in_problem("Sign-in failed. Try again in a moment.", back)
+        # The token rides in the fragment, which browsers never send to a server or put in logs.
+        return RedirectResponse(f"{back.split('#')[0]}#whop_session={token}", status_code=302)
+
+    # ------------------------------------------------------------ the paid plan (Whop checkout + webhook)
+
+    @app.post("/billing/checkout")
+    async def checkout(request: Request) -> JSONResponse:
+        account = await whop.account_for(_token_from(request))
+        user_id = (account.user or {}).get("id")
+        if not user_id:
+            return JSONResponse({"ok": False, "error": "Start playing first, then upgrade."}, status_code=401)
+        if account.plan == "pro":
+            return JSONResponse({"ok": False, "error": "You're already on Pro."}, status_code=409)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        back = whop.safe_return_to(body.get("return_to") if isinstance(body, dict) else None)
+        back = f"{back.split('#')[0]}{'&' if '?' in back else '?'}upgraded=1"
+        if not billing.checkout_ready():
+            if whop.CHECKOUT_URL and whop.PRODUCT_ID and whop.enabled():
+                return JSONResponse({"ok": True, "purchase_url": whop.CHECKOUT_URL})
+            return JSONResponse({"ok": False, "error": "Upgrades aren't set up on this server."}, status_code=404)
+        try:
+            url = await billing.create_checkout(str(user_id), back)
+        except billing.BillingError as problem:
+            return JSONResponse({"ok": False, "error": str(problem)}, status_code=502)
+        return JSONResponse({"ok": True, "purchase_url": url})
+
+    @app.post("/webhooks/whop")
+    async def whop_webhook(request: Request) -> JSONResponse:
+        raw = await request.body()  # verified before any parsing
+        try:
+            event = billing.verify(dict(request.headers), raw)
+        except billing.BillingError as problem:
+            print(f"[billing] Refused a webhook: {problem}")
+            return JSONResponse({"ok": False}, status_code=400)
+        result = billing.handle(event, entitlements)
+        if result.get("handled"):
+            whop.forget_access(result["user_id"])
+        return JSONResponse({"ok": True, **{k: v for k, v in result.items() if k != "user_id"}})
+
+    @app.get("/me")
+    async def me(request: Request) -> dict[str, Any]:
+        token = _token_from(request)
+        user = whop.read_token(token)
+        if user and request.query_params.get("fresh"):
+            whop.forget_access(user["id"])  # just bought: check again now
+        return (await whop.account_for(token)).public()
+
+    # ------------------------------------------------------------ progress and rewards
+
+    def _tz(request: Request) -> int:
+        try:
+            return int(request.query_params.get("tz", "0"))
+        except ValueError:
+            return 0
+
+    @app.get("/me/progress")
+    async def my_progress(request: Request) -> dict[str, Any]:
+        account = await whop.account_for(_token_from(request))
+        out: dict[str, Any] = {"account": account.public(), "progress": None, "rivals": {}, "rewards": []}
+        user_id = (account.user or {}).get("id")
+        if not user_id:
+            out["rewards"] = rewards.catalog(None)
+            return out
+        tz = _tz(request)
+        summary = progress_store.summary(user_id, tz)
+        out["progress"] = summary
+        out["rewards"] = rewards.catalog(summary)
+        for game, profile in profile_store.games(user_id).items():
+            out["rivals"][game] = {
+                "notes": rival_notes(profile) if account.plan == "pro" else [],
+                "matches": profile.get("matches", 0),
+                "updated_at": profile.get("updated_at"),
+                "locked": account.plan != "pro",
+            }
+        return out
+
+    @app.post("/rewards/redeem")
+    async def redeem(request: Request) -> JSONResponse:
+        async with reward_lock:
+            return await redeem_for_player(request)
+
+    async def redeem_for_player(request: Request) -> JSONResponse:
+        account = await whop.account_for(_token_from(request))
+        user_id = (account.user or {}).get("id")
+        if not user_id:
+            return JSONResponse({"ok": False, "error": "Sign in to redeem rewards."}, status_code=401)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        item_id = body.get("id") if isinstance(body, dict) else None
+        tz = _tz(request)
+        summary = progress_store.summary(user_id, tz)
+        item = next((i for i in rewards.catalog(summary) if i["id"] == item_id), None)
+        if item is None:
+            return JSONResponse({"ok": False, "error": "That reward doesn't exist."}, status_code=404)
+        if not item["available"]:
+            return JSONResponse({"ok": False, "error": item.get("why_not") or "Not available right now."}, status_code=409)
+        if not item["affordable"]:
+            return JSONResponse({"ok": False, "error": f"You need {item['cost'] - summary['points']} more points."}, status_code=409)
+        extra: dict[str, Any] = {}
+        status = "done"
+        if item["kind"] == "bilt":
+            try:
+                sent = await bilt.redeem(user_id, item["id"], item["title"], rewards.BILT_CENTS)
+            except bilt.BiltError as problem:
+                return JSONResponse({"ok": False, "error": str(problem)}, status_code=502)
+            status, extra = sent["status"], {"order_id": sent["order_id"]}
+        record = rewards.record(item["id"], status, {"title": item["title"], **extra})
+        spent = progress_store.spend(user_id, item["cost"], f"Redeemed: {item['title']}", record, tz,
+                                     add_freeze=item["id"] == "streak_freeze")
+        if spent is None:
+            return JSONResponse({"ok": False, "error": "Not enough points."}, status_code=409)
+        return JSONResponse({"ok": True, "status": status, "record": record,
+                             "progress": progress_store.summary(user_id, tz)})
+
+    @app.get("/health")
+    async def health() -> dict[str, Any]:
+        return {
+            "ok": True,
+            "whop": whop.enabled(),
+            "checkout": billing.checkout_ready(),
+            "bilt": bilt.mode(),
+            "adapting": settings.adapt,
+            "recording": record,
+            "parts": {name: getattr(parts, name) is not None for name in REAL_PARTS},
+            "matches": {
+                match_id: {
+                    "connected": session.socket is not None,
+                    "ready": session.match is not None,
+                    "rounds": len(session.match.rounds) if session.match else 0,
+                    "version": session.match.behaviour.get("version") if session.match else None,
+                }
+                for match_id, session in sessions.items()
+            },
+        }
+
+    @app.websocket("/ws")
+    async def game(socket: WebSocket) -> None:
+        await socket.accept()
+        session: Session | None = None
+        account = await whop.account_for(socket.query_params.get("session"))
+        try:
+            tz = int(socket.query_params.get("tz", "0"))
+        except ValueError:
+            tz = 0
+        try:
+            while True:
+                message = await _next_message(socket)
+                if message is None:
+                    continue
+                if message["type"] == "setup":
+                    session = await _on_setup(socket, message, account, tz) or session
+                elif session is None:
+                    await _refuse(socket, message.get("match_id"), {
+                        "about": "Send `setup` first. Nothing else can be read until the game has described itself.",
+                        "where": "type", "got": message["type"],
+                    })
+                else:
+                    await session.on_message(message)
+        except WebSocketDisconnect:
+            pass
+        finally:
+            if session is not None:
+                session.save_profile()
+            if session is not None and session.socket is socket:
+                session.socket = None
+                # Viewers are told, so a screen following this match knows the game is gone.
+                session.trace(trace_message("server", "done", "The game left.", data={"game": "left"}))
+
+    async def _on_setup(socket: WebSocket, setup: dict[str, Any], account: whop.Account, tz: int = 0) -> Session | None:
+        problems = check_setup(setup)
+        match_id = setup.get("match_id")
+        if problems:
+            known = isinstance(match_id, str) and match_id != ""
+            if known:  # viewers see a refused setup too
+                hub.publish(match_id, "in", 0.0, setup)
+            for problem in problems[:10]:
+                await _refuse(socket, match_id, problem)
+                if known:
+                    hub.publish(match_id, "out", 0.0, {"type": "error", "match_id": match_id, **problem})
+            return None
+        session = sessions.get(match_id)
+        if session is not None and session.finished():
+            # That match played all its rounds. The same id now starts a new one.
+            session.close()
+            hub.reset(match_id)
+            session = None
+        is_new = session is None
+        if session is None:
+            session = sessions[match_id] = Session(match_id, parts, settings, hub)
+        session.user = account.user
+        session.adaptive = account.adaptive
+        session.remember_player = account.plan == "pro"
+        session.tz = tz
+        if is_new and whop.enabled():
+            who = (account.user or {}).get("name") or ("a signed-in player" if account.user else "a signed-out player")
+            session.trace(trace_message("server", "done", (
+                f"{who} is on the {account.plan} plan. "
+                + ("The opponent adapts." if account.adaptive else "The opponent keeps its default play; the paid plan unlocks adaptation.")
+            ), data={"plan": account.plan, "adaptive": account.adaptive}))
+        await session.on_setup(socket, setup)
+        if is_new and uses_a_key:
+            session.trace(trace_message("server", "done", "Claude Messages is configured." if claude.enabled() else keys.start_line()))
+        return session
+
+    @app.websocket("/watch")
+    async def watch(socket: WebSocket) -> None:
+        await socket.accept()
+        queue = hub.join(socket.query_params.get("match_id"))
+
+        async def pump() -> None:
+            while True:
+                await socket.send_text(json.dumps(await queue.get()))
+
+        sender = asyncio.create_task(pump())
+        try:
+            while True:  # viewers only listen. This just notices when one leaves.
+                if (await socket.receive())["type"] == "websocket.disconnect":
+                    break
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+        finally:
+            sender.cancel()
+            hub.leave(queue)
+
+    screen = Path(screen_dir or os.environ.get("NPC_SCREEN_DIR") or ROOT / DEFAULT_SCREEN)
+    if (screen / "index.html").is_file():
+        app.mount("/screen", StaticFiles(directory=screen, html=True), name="screen")
+    else:
+        print(f"[server] No second screen to serve: {screen / 'index.html'} does not exist.")
+    return app
+
+
+def _sign_in_problem(text: str, back: str) -> HTMLResponse:
+    page = (
+        "<!doctype html><meta charset=utf-8><title>Sign-in problem</title>"
+        "<body style='font-family:system-ui;max-width:32rem;margin:4rem auto;line-height:1.5'>"
+        f"<h1 style='font-size:1.2rem'>Couldn't sign you in</h1><p>{escape(text)}</p>"
+        f"<p><a href='{escape(back, quote=True)}'>Back to the game</a></p>"
+    )
+    return HTMLResponse(page, status_code=400)
+
+
+async def _next_message(socket: WebSocket) -> dict[str, Any] | None:
+    """Read one message. A message that can't be read gets an `error` and None comes back."""
+    raw = await socket.receive()
+    if raw["type"] == "websocket.disconnect":
+        raise WebSocketDisconnect(raw.get("code", 1000))
+    text = raw.get("text")
+    if text is None:
+        text = (raw.get("bytes") or b"").decode("utf-8", errors="replace")
+    try:
+        message = json.loads(text)
+    except ValueError:
+        await _refuse(socket, None, {
+            "about": "The message is not valid JSON. Every message is one JSON object.",
+            "where": "message", "got": text[:200],
+        })
+        return None
+    if not isinstance(message, dict) or not isinstance(message.get("type"), str):
+        await _refuse(socket, message.get("match_id") if isinstance(message, dict) else None, {
+            "about": "Every message is one JSON object with a `type`.",
+            "where": "type", "got": message if not isinstance(message, dict) else message.get("type"),
+        })
+        return None
+    return message
+
+
+async def _refuse(socket: WebSocket, match_id: Any, problem: dict[str, Any]) -> None:
+    """Send an `error` for a message that came before there was a match to file it under."""
+    reply = {"type": "error", "match_id": match_id if isinstance(match_id, str) else "", **problem}
+    try:
+        await socket.send_text(json.dumps(reply, default=str))
+    except Exception:
+        pass

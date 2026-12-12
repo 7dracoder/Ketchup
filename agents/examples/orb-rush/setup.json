@@ -1,0 +1,80 @@
+{
+  "type": "setup",
+  "match_id": "orb-rush-example",
+  "game": "orb-rush",
+  "mode": "live",
+  "about": "Pilot a hover bot and collect energy orbs in an arena. The first bot to five orbs wins, or the higher score wins when time expires.",
+  "goal": "Respond to recurring player habits while keeping every round competitive.",
+  "plan": {
+    "rounds": 3,
+    "break_every": 0,
+    "break_seconds": 0,
+    "update_seconds": 10
+  },
+  "npcs": {
+    "rival": {
+      "about": "The competing bot.",
+      "decisions": {
+        "route": {
+          "when": "Choose an approach at the start of each round.",
+          "options": {
+            "nearest": "Chase the closest available orb.",
+            "contest": "Contest orbs near the player.",
+            "wide": "Favor pickups near the outside of the arena."
+          }
+        }
+      }
+    }
+  },
+  "events": {
+    "pickup": {
+      "about": "A player action during the round.",
+      "fields": {
+        "zone": [
+          "left",
+          "middle",
+          "right"
+        ]
+      }
+    },
+    "rival_plan": {
+      "about": "The approach selected by the rival.",
+      "fields": {
+        "route": [
+          "nearest",
+          "contest",
+          "wide"
+        ]
+      }
+    }
+  },
+  "facts": {
+    "last_zone": [
+      "left",
+      "middle",
+      "right",
+      "none"
+    ]
+  },
+  "default_behaviour": {
+    "version": 1,
+    "npcs": {
+      "rival": {
+        "decisions": {
+          "route": {
+            "nearest": {
+              "base": 1
+            },
+            "contest": {
+              "base": 1
+            },
+            "wide": {
+              "base": 1
+            }
+          }
+        },
+        "rules": []
+      }
+    }
+  }
+}
