@@ -8,6 +8,8 @@
     /me/progress, /rewards, /rewards/redeem
              streaks, the daily goal, points and rewards (progress.py, rewards.py, bilt.py)
     /rounds  the same round bookkeeping over HTTP, for hosts without WebSockets
+    /studio/design
+             Game Studio's designer: idea, uploads and draft in, next draft out (claude.py)
     /billing/checkout, /billing/code, /webhooks/whop
              the paid plan, and the owner code that unlocks it without paying (billing.py)
     /screen  the second screen's page, when the folder holds an index.html
@@ -41,7 +43,7 @@ from . import bilt, billing, google, hosted, keys, players, publish, rewards, wh
 from . import claude
 from .profiles import ProfileStore, rival_notes
 from .progress import ProgressStore
-from .contract import check_setup
+from .contract import STUDIO_MAX_BODY, check_setup, check_studio_request, studio_reply
 from .hub import Hub
 from .interfaces import Adapter, Designer, Watcher, trace_message
 from .session import Parts, Session, Settings
@@ -87,6 +89,7 @@ class RivalForm(BaseModel):
 
 
 RIVAL_LINE_GAP = float(os.environ.get("NPC_RIVAL_LINE_SECONDS", "6"))
+STUDIO_GAP = float(os.environ.get("NPC_STUDIO_SECONDS", "3"))
 
 
 def _load_part(name: str) -> Any:
@@ -593,6 +596,42 @@ def create_app(
             print(f"[rival] No line: {type(problem).__name__}")
             line = ""
         return JSONResponse({"line": line or None, "sponsored": bool(sponsor and line)})
+
+    last_design: dict[str, float] = {}  # shortcut: per-instance memory, like last_line above
+
+    @app.post("/studio/design")
+    async def studio_design(request: Request) -> JSONResponse:
+        """Game Studio's designer: the idea, uploads and current draft in, the next draft out. Nothing is stored."""
+        account = await whop.account_for(_token_from(request))
+        user_id = (account.user or {}).get("id")
+        if not user_id:
+            return JSONResponse({"design": None, "error": "Start playing first."}, status_code=401)
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > STUDIO_MAX_BODY:
+                raise Problem(413, "Uploads are too large. Keep files under 3 MB together.")
+            body.extend(chunk)
+        try:
+            raw = json.loads(body)
+        except ValueError:
+            raise Problem(422, "The body must be JSON.")
+        studio, problems = await run_in_threadpool(check_studio_request, raw)
+        if problems:
+            return JSONResponse({"design": None, "error": problems[0]["about"], "problems": problems}, status_code=422)
+        if not (real_parts and claude.enabled() and account.adaptive):
+            return JSONResponse({"design": None, "why": "off"})  # same gate as the socket's model calls
+        now = time.monotonic()
+        if now - last_design.get(str(user_id), -STUDIO_GAP) < STUDIO_GAP:
+            return JSONResponse({"design": None, "why": "busy"})
+        last_design[str(user_id)] = now
+        from .config import DESIGNER_MODEL
+        try:
+            design = studio_reply(await asyncio.wait_for(claude.studio_design(DESIGNER_MODEL, studio), 45))
+        except (RuntimeError, TimeoutError, ValueError, httpx.HTTPError) as problem:
+            print(f"[studio] No design: {type(problem).__name__}: {str(problem)[:120]}")
+            design = None
+        return JSONResponse({"design": design, **({} if design else {"why": "failed"})},
+                            headers={"Cache-Control": "no-store"})
 
     @app.post("/rewards/redeem")
     async def redeem(request: Request) -> JSONResponse:

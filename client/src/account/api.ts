@@ -1,5 +1,5 @@
 // Typed calls to the agent server's player profile endpoints.
-import { agentHttpBase, getSessionToken, tzOffset, type AccountInfo } from './WhopAccount';
+import { agentHttpBase, ensureGuest, getSessionToken, tzOffset, type AccountInfo } from './WhopAccount';
 
 // The marketplace never uses player credentials, even when both accounts are signed in.
 export async function marketplace<T>(path: string, method = 'GET', body?: unknown, token?: string): Promise<T> {
@@ -128,5 +128,27 @@ export async function redeemReward(id: string): Promise<{ ok: boolean; error?: s
     return (await res.json()) as { ok: boolean; error?: string; status?: string; progress?: Progress };
   } catch {
     return { ok: false, error: "Couldn't reach the server." };
+  }
+}
+
+export interface StudioFile { name: string; type: string; data: string }
+export interface StudioDraft { template?: string; title?: string; rounds?: number; difficulty?: string }
+export interface StudioDesign { reply: string; draft: StudioDraft; notes: string[]; suggestions: string[] }
+export type StudioResult = { design: StudioDesign } | { design: null; why: 'off' | 'busy' | 'failed' | 'offline'; error?: string };
+
+/** Game Studio's designer (POST /studio/design). Never throws: a null design means use the local reader. */
+export async function studioDesign(body: { idea: string; draft: StudioDraft; context: string[]; files: StudioFile[] }): Promise<StudioResult> {
+  const base = agentHttpBase();
+  if (!base) return { design: null, why: 'offline' };
+  await ensureGuest();
+  try {
+    const res = await fetch(`${base}/studio/design`, {
+      method: 'POST', headers: headers(true), body: JSON.stringify(body), signal: AbortSignal.timeout(50000),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.design) return { design: data.design as StudioDesign };
+    return { design: null, why: data.why ?? 'failed', error: res.ok ? undefined : data.error };
+  } catch {
+    return { design: null, why: 'offline' };
   }
 }
