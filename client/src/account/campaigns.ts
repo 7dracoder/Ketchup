@@ -54,6 +54,8 @@ export const saveCampaign = (draft: CampaignDraft, slug?: string) =>
   sponsor<Campaign>(slug ? `/campaigns/${slug}` : '/campaigns', slug ? 'PUT' : 'POST', draft);
 export const campaignAction = (slug: string, action: 'checkout' | 'pause' | 'resume') =>
   sponsor<{ purchase_url?: string; demo?: boolean }>(`/campaigns/${slug}/${action}`, 'POST');
+export const unlockCampaign = (slug: string, code: string) =>
+  sponsor<{ unlocked: boolean; campaign: Campaign }>(`/campaigns/${slug}/checkout`, 'POST', { code });
 export const liveCampaigns = () => marketplace<{ campaigns: Placement[] }>('/campaigns');
 export function trackClick(slug: string) {
   void marketplace(`/campaigns/${encodeURIComponent(slug)}/click`, 'POST').catch(() => {});

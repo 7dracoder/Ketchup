@@ -28,6 +28,8 @@ Use `Authorization: Bearer <token>` on subsequent `/sponsor` requests, including
   settings, message, callout and CTA without saving or paying. Requires Claude and
   either local demo mode or `SPONSOR_AI=1`. Limit access before enabling paid calls.
 - POST `/sponsor/campaigns/{slug}/checkout` for `{purchase_url}` or local `{demo:true}`.
+  With a JSON body `{code}` matching the server's `OWNER_UNLOCK_CODE`, it returns
+  `{unlocked:true,campaign}` and the campaign is approved and paid without a checkout.
   POST `/pause` or `/resume` under that same campaign to change availability.
   See [running.md](running.md) for approval and checkout requirements.
 - `GET /campaigns` returns `{campaigns}`; `GET /campaigns/{slug}` returns one live
@@ -39,7 +41,8 @@ matching live `setup.game` (`sky-stack`, `dash-run`, `tennis`, `neon-drift`, `or
 `tile-tactics`). Do not bind a campaign in previews; `preview=1` also disables binding.
 No message changes: the existing checked `round_end` awards a bonus once per round in
 the match, limited by remaining player UTC daily points and campaign budget. Paused,
-expired and exhausted campaigns award nothing.
+expired and exhausted campaigns award nothing. Hosts without WebSockets take the same
+round over HTTP: `POST /rounds` with `{match_id,game,round,winner,campaign}` (see running.md).
 
 ## What a game does to plug in
 

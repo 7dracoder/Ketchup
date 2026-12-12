@@ -27,7 +27,7 @@ import {
   type GameToAgentMessage,
   type MatchMode,
 } from '@shared/agentProtocol';
-import { agentSocketUrl, withSession } from '../account/WhopAccount';
+import { gameSocketUrl, recordRound, withSession } from '../account/WhopAccount';
 
 export type AgentConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'mock';
 
@@ -94,7 +94,7 @@ export class AgentClient {
   private mockVersion = 1;
 
   constructor(opts: AgentClientOptions = {}) {
-    this.wsUrl = opts.wsUrl ?? agentSocketUrl();
+    this.wsUrl = opts.wsUrl ?? gameSocketUrl();
     const mode = opts.mode ?? 'live';
     this.forceMock = opts.forceMock ?? false;
     this.autoReconnect = opts.autoReconnect ?? mode !== 'practice';
@@ -328,6 +328,10 @@ export class AgentClient {
     if (this.forceMock && this.status === 'mock') {
       const update = this.buildMockStrategyUpdate();
       this.callbacks.onStrategyUpdate?.(update);
+    }
+    if (this.status === 'mock' && !this.wsUrl && this.setupMsg.mode === 'live' && typeof payload.winner === 'string') {
+      void recordRound(this.setupMsg.match_id, this.setupMsg.game, payload.round, payload.winner)
+        .then((points) => { if (points) this.callbacks.onReward?.(points); });
     }
   }
 

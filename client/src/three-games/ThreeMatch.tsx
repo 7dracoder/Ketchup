@@ -8,7 +8,7 @@ import runSetup from '../../../agents/examples/dash-run/setup.json';
 import { activeCampaign, isPreview } from '../account/campaigns';
 import { HEAT_SECONDS, RunHeat, StackHeat } from '../engine/Skyline';
 import { RunStage, StackStage } from './SkylineStages';
-import { agentSocketUrl, ensureGuest, withSession } from '../account/WhopAccount';
+import { ensureGuest, gameSocketUrl, httpRounds, recordRound, withSession } from '../account/WhopAccount';
 import { DriftHeat, OrbHeat, ORB_SECONDS, ORB_TARGET, SECTOR_LENGTH, TRACK_LENGTH, zone, type Controls, type Pace, type Route, type Zone } from '../engine/ThreeArcade';
 import { MatchLayout } from '../ui/MatchLayout';
 import { MaterialReflections } from '../scene/MaterialReflections';
@@ -101,6 +101,7 @@ export function ThreeMatch({ game, custom }: { game: ThreeGame; custom?: CustomG
   const input = useRef(emptyControls());
   const lastZone = useRef<Zone | 'none'>('none');
   const agent = useRef<Client | null>(null);
+  const localMatch = useRef('');
   const [match, setMatch] = useState(0);
   const [matchId, setMatchId] = useState('');
   const [heat, setHeat] = useState<Heat>(() => createHeat(game, 1, custom));
@@ -117,9 +118,10 @@ export function ThreeMatch({ game, custom }: { game: ThreeGame; custom?: CustomG
   const showHeat = timed && (phase === 'playing' || phase === 'paused');
 
   useEffect(() => {
-    if (offline || !agentSocketUrl()) { setConnection('Local play'); return; }
-    let active = true;
     const id = `${game}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    localMatch.current = offline ? '' : id;
+    if (offline || !gameSocketUrl()) { setConnection('Local play'); return; }
+    let active = true;
     const session = new Client({ ...details.setup, match_id: id }, {
       bufferBeforeConnect: true,
       onMessage: (message) => {
@@ -132,7 +134,7 @@ export function ThreeMatch({ game, custom }: { game: ThreeGame; custom?: CustomG
     });
     agent.current = session;
     void (async () => {
-      const url = agentSocketUrl();
+      const url = gameSocketUrl();
       if (!url) { setConnection('Local play'); return; }
       await ensureGuest();
       if (!active) return;
@@ -223,6 +225,7 @@ export function ThreeMatch({ game, custom }: { game: ThreeGame; custom?: CustomG
       const next = { player: score.player + Number(heat.outcome === 'player'), rival: score.rival + Number(heat.outcome === 'rival') };
       agent.current?.roundEnd({ round: heat.round, winner: heat.outcome, score: next,
         how: heat.outcome === 'none' ? 'draw' : race ? 'finish_line' : game === 'orb-rush' ? 'orb_score' : 'time_up', brk: false });
+      if (!agent.current) void recordRound(localMatch.current, game, heat.round, heat.outcome).then((points) => { if (points) confirmBonus(points); });
       const result = heat.outcome === 'player' ? 'You took it.' : heat.outcome === 'none' ? 'We tied.' : 'That one’s mine.';
       const detail = heat.kind === 'neon-drift' ? `You hit ${heat.boosts} boost pads.`
         : `You scored ${heat.playerScore} to my ${heat.rivalScore}.`;
@@ -249,7 +252,7 @@ export function ThreeMatch({ game, custom }: { game: ThreeGame; custom?: CustomG
   const matchResult = score.player === score.rival ? 'Match tied' : score.player > score.rival ? 'You won the match' : 'Rival won the match';
   return (
     <MatchLayout line={rivalNote || `Ready for ${title}? Start the match when you’re ready.`} game={game} matchId={matchId} connection={`Rival · ${connection}`}
-      sponsor={<SponsorStrip connected={connection === 'Connected'} showLink={false}
+      sponsor={<SponsorStrip connected={connection === 'Connected' || httpRounds()} showLink={false}
         count={heat.kind === 'neon-drift' ? heat.boosts : heat.playerScore}
         moment={item} />}>
       <main className="three-viewport" aria-label={`${title} 3D playfield`}>

@@ -303,6 +303,15 @@ class Sponsors:
             db.execute("UPDATE campaigns SET checkout=? WHERE slug=?", (checkout, slug))
             return checkout, None
 
+    def unlock(self, owner, slug):
+        """The owner code stands in for approval and payment."""
+        with self.db() as db:
+            row = self.owned(db, owner, slug)
+            if row["payment"] or json.loads(row["draft"])["end"] < today():
+                raise Problem(409, "Campaign already paid or expired.")
+            db.execute("UPDATE campaigns SET approved=1, checkout=NULL, payment=? WHERE slug=?", ("owner-" + slug, slug))
+            return campaign(self.owned(db, owner, slug), today())
+
     def checkout_result(self, checkout, url):
         with self.db() as db:
             if url:

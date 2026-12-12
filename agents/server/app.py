@@ -7,6 +7,9 @@
              Sign in with Whop and the paid plan (see whop.py)
     /me/progress, /rewards, /rewards/redeem
              streaks, the daily goal, points and rewards (progress.py, rewards.py, bilt.py)
+    /rounds  the same round bookkeeping over HTTP, for hosts without WebSockets
+    /billing/checkout, /billing/code, /webhooks/whop
+             the paid plan, and the owner code that unlocks it without paying (billing.py)
     /screen  the second screen's page, when the folder holds an index.html
 
 Nothing in here knows which game is on the other end.
@@ -19,7 +22,7 @@ import json
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from html import escape
 from urllib.parse import parse_qs, urlparse
@@ -29,7 +32,7 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from . import bilt, billing, google, hosted, keys, players, rewards, whop
@@ -51,6 +54,22 @@ REAL_PARTS = {
     "designer": ("server.designer", "GatewayDesigner"),
     "adapter": ("server.adapter", "GatewayAdapter"),
 }
+
+
+class CodeForm(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    code: str = Field(min_length=1, max_length=200)
+
+
+class RoundForm(BaseModel):
+    """One finished round, sent over HTTP when the game could not open the socket."""
+    model_config = ConfigDict(extra="forbid")
+    match_id: str = Field(pattern=r"^[A-Za-z0-9_.:-]{1,120}$")
+    game: Literal["sky-stack", "dash-run", "tennis", "neon-drift", "orb-rush", "signal-duel", "tile-tactics"]
+    # shortcut: the client reports its own rounds, as it does over /ws (tennis has no fixed count); verify rounds server-side before cash rewards.
+    round: int = Field(ge=1, le=200)
+    winner: Literal["player", "rival", "opponent", "none"]
+    campaign: str | None = Field(default=None, max_length=80)
 
 
 def _load_part(name: str) -> Any:
@@ -250,6 +269,27 @@ def create_app(
             return JSONResponse({"ok": False, "error": str(problem)}, status_code=502)
         return JSONResponse({"ok": True, "purchase_url": url})
 
+    code_problems = {"off": (404, "Codes aren't set up on this server."),
+                     "locked": (429, "Too many tries. Wait an hour and try again."),
+                     "wrong": (403, "That code didn't work.")}
+
+    @app.post("/billing/code")
+    async def redeem_code(request: Request) -> JSONResponse:
+        account = await whop.account_for(_token_from(request))
+        user_id = (account.user or {}).get("id")
+        if not user_id:
+            return JSONResponse({"ok": False, "error": "Start playing first, then enter your code."}, status_code=401)
+        if account.plan == "pro":
+            return JSONResponse({"ok": False, "error": "You're already on Pro."}, status_code=409)
+        form = await sponsor_form(request, CodeForm)
+        result = await run_in_threadpool(billing.redeem_code, f"player:{user_id}", form.code)
+        if result != "ok":
+            status, error = code_problems[result]
+            return JSONResponse({"ok": False, "error": error}, status_code=status)
+        entitlements.grant(str(user_id), {"payment_id": "owner-code", "via": "code"})
+        whop.forget_access(str(user_id))
+        return JSONResponse({"ok": True, "plan": "pro"})
+
     @app.post("/webhooks/whop")
     async def whop_webhook(request: Request) -> JSONResponse:
         raw = await request.body()  # verified before any parsing
@@ -372,7 +412,14 @@ def create_app(
 
     @app.post("/sponsor/campaigns/{slug}/checkout")
     async def campaign_checkout(request: Request, slug: str):
-        checkout_id, url = sponsors.checkout(owner(request), slug)
+        who = owner(request)
+        if request.headers.get("content-type", "").startswith("application/json"):
+            form = await sponsor_form(request, CodeForm)
+            result = await run_in_threadpool(billing.redeem_code, f"sponsor:{who}", form.code)
+            if result != "ok":
+                raise Problem(*code_problems[result])
+            return {"unlocked": True, "campaign": sponsors.unlock(who, slug)}
+        checkout_id, url = sponsors.checkout(who, slug)
         if checkout_id is None:
             return {"demo": True}
         if url:
@@ -446,6 +493,49 @@ def create_app(
                 "locked": account.plan != "pro",
             }
         return out
+
+    http_rounds: dict[str, dict[str, Any]] = {}  # local only; hosted servers keep this in Postgres
+
+    def claim_round(key: str, number: int, bind) -> tuple[bool, bool, str | None]:
+        """(first round of this match, round not counted before, the bound campaign)."""
+        with hosted.transaction(key):
+            seen = hosted.read("http_rounds", key) if hosted.enabled else http_rounds.get(key)
+            first = seen is None
+            seen = seen or {"rounds": [], "campaign": bind()}
+            fresh = number not in seen["rounds"]
+            if fresh:
+                seen = {**seen, "rounds": [*seen["rounds"], number]}
+                if hosted.enabled:
+                    hosted.write("http_rounds", key, seen)
+                else:
+                    http_rounds[key] = seen
+            return first, fresh, seen["campaign"]
+
+    @app.post("/rounds")
+    async def record_round(request: Request) -> JSONResponse:
+        """The socket's progress bookkeeping for hosts without WebSockets (Vercel)."""
+        account = await whop.account_for(_token_from(request))
+        user_id = (account.user or {}).get("id")
+        if not user_id:
+            return JSONResponse({"ok": False, "error": "Start playing first."}, status_code=401)
+        form = await sponsor_form(request, RoundForm)
+        tz, user_id = _tz(request), str(user_id)
+
+        def bind():
+            if not form.campaign or not marketplace_allowed(request):
+                return None
+            return sponsors.play(form.campaign, form.game)
+
+        first, fresh, slug = await run_in_threadpool(claim_round, f"{user_id}:{form.match_id}", form.round, bind)
+        if first:
+            await run_in_threadpool(progress_store.match_started, user_id, form.game, tz)
+        bonus = None
+        if fresh:
+            if slug:
+                bonus = await run_in_threadpool(sponsors.play, slug, form.game, user_id)
+            await run_in_threadpool(progress_store.round_ended, user_id, form.game,
+                                    form.winner == "player", False, tz, bonus)
+        return JSONResponse({"ok": True, "counted": fresh, "bonus": bonus[0] if bonus else 0})
 
     @app.post("/rewards/redeem")
     async def redeem(request: Request) -> JSONResponse:

@@ -18,6 +18,7 @@ Settings (environment):
     WHOP_VARIANT_ID       optional existing one-time Rival Pass variant
     PRO_PRICE             one-time price in USD (default 4.99)
     PRO_TITLE             what the checkout says (default "Pro")
+    OWNER_UNLOCK_CODE     optional: a code that unlocks Pro or a sponsor campaign without paying
 """
 from __future__ import annotations
 
@@ -48,8 +49,36 @@ PRICE = float(os.environ.get("PRO_PRICE", "4.99"))
 SPONSOR_PRICE = float(os.environ.get("SPONSOR_PRICE", "49.00"))
 TITLE = os.environ.get("PRO_TITLE", "Ketchup Rival Pass")
 TOLERANCE_SECONDS = 300
+# The owner's code unlocks Pro and sponsor campaigns without a payment. Server-side only; never logged.
+OWNER_CODE = os.environ.get("OWNER_UNLOCK_CODE", "")
+CODE_TRIES = 5        # wrong codes per player or sponsor per hour
+CODE_TRIES_ALL = 30   # wrong codes from everyone per hour
 
 _lock = threading.Lock()
+_code_tries: dict[str, list[float]] = {}
+
+
+def redeem_code(who: str, code: Any, now: float | None = None) -> str:
+    """Check the owner unlock code for one player or sponsor: "ok", "wrong", "locked" or "off"."""
+    if not OWNER_CODE:
+        return "off"
+    now = time.time() if now is None else now
+    with _lock, hosted.transaction("owner-unlock"):
+        stored = (hosted.read("unlock_tries", "all") or {}) if hosted.enabled else _code_tries
+        tries = {k: kept for k, v in stored.items() if (kept := [t for t in v if now - t < 3600])}
+        if len(tries.get(who, [])) >= CODE_TRIES or sum(map(len, tries.values())) >= CODE_TRIES_ALL:
+            return "locked"
+        text = code if isinstance(code, str) and len(code) <= 200 else ""
+        good = hmac.compare_digest(hashlib.sha256(text.encode("utf-8", "replace")).digest(),
+                                   hashlib.sha256(OWNER_CODE.encode("utf-8")).digest())
+        if not good:
+            tries.setdefault(who, []).append(now)
+        if hosted.enabled:
+            hosted.write("unlock_tries", "all", tries)
+        else:
+            _code_tries.clear()
+            _code_tries.update(tries)
+        return "ok" if good else "wrong"
 
 
 def enabled() -> bool:

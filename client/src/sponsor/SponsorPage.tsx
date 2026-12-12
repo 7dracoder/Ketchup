@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  authenticate, campaignAction, campaignUrl, dashboard, logoutSponsor, previewCampaign,
+  authenticate, campaignAction, unlockCampaign, campaignUrl, dashboard, logoutSponsor, previewCampaign,
   saveCampaign, sponsorSession, type Campaign, type CampaignDraft,
 } from '../account/campaigns';
 import { GAMES, gameCover } from '../lobby/catalog';
@@ -75,10 +75,11 @@ function Access({ busy, login }: {
   </main>;
 }
 
-function Checkout({ campaign, desk, busy, cancel, confirm }: {
-  campaign: Campaign; desk: Desk; busy: boolean; cancel: () => void; confirm: () => void;
+function Checkout({ campaign, desk, busy, cancel, confirm, redeem }: {
+  campaign: Campaign; desk: Desk; busy: boolean; cancel: () => void; confirm: () => void; redeem: (code: string) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [code, setCode] = useState('');
   useEffect(() => { dialog.current?.showModal(); }, []);
   return <dialog className="card" ref={dialog} aria-labelledby="payment-title"
     onCancel={event => { event.preventDefault(); if (!busy) cancel(); }}>
@@ -95,6 +96,14 @@ function Checkout({ campaign, desk, busy, cancel, confirm }: {
           {busy ? 'Processing…' : desk.demo ? 'Confirm demo payment' : 'Continue to checkout ↗'}
         </button>
       </div>
+      {!desk.demo && <form className="stack" onSubmit={event => { event.preventDefault(); redeem(code.trim()); }}>
+        <label className="creator-field">Have a code?
+          <span className="row">
+            <input value={code} onChange={event => setCode(event.target.value)} autoComplete="off" spellCheck={false} maxLength={200} />
+            <button type="submit" className="btn" disabled={busy || !code.trim()}>Apply</button>
+          </span>
+        </label>
+      </form>}
     </div>
   </dialog>;
 }
@@ -208,7 +217,8 @@ export function SponsorPage() {
             </div>
           </article>)}
         </>}
-        {checkout && <Checkout campaign={checkout} desk={desk} busy={busy} cancel={() => setCheckout(undefined)} confirm={() => action(checkout, 'checkout')} />}
+        {checkout && <Checkout campaign={checkout} desk={desk} busy={busy} cancel={() => setCheckout(undefined)} confirm={() => action(checkout, 'checkout')}
+          redeem={code => void run(async () => { await unlockCampaign(checkout.slug, code); setCheckout(undefined); await refresh(); })} />}
       </main>}
   </div>;
 }

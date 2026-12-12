@@ -12,7 +12,7 @@ if os.getenv("DATABASE_URL") and os.getenv("SESSION_SECRET"):
     os.environ["KETCHUP_POSTGRES"] = "1"
     os.environ["NPC_GUEST_PROGRESS"] = "1"
     os.environ.setdefault("APP_ORIGINS", "https://ketchup-navy.vercel.app,https://ketchup-arcade.netlify.app")
-    os.environ.setdefault("WHOP_ENVIRONMENT", "production")
+    os.environ.setdefault("WHOP_ENVIRONMENT", "sandbox")
     for provider in ("google", "whop"):
         os.environ.setdefault(f"{provider.upper()}_REDIRECT_URI",
                               f"https://ketchup-navy.vercel.app/api/auth/{provider}/callback")

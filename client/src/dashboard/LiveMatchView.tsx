@@ -14,6 +14,7 @@ import { PlayerNav } from '../ui/PlayerNav';
 import { loadMatchPanels } from '../ui/MatchLayout';
 import { isPreview } from '../account/campaigns';
 import { confirmBonus, SponsorStrip } from '../ui/Sponsor';
+import { httpRounds } from '../account/WhopAccount';
 
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
@@ -846,7 +847,7 @@ export const LiveMatchView: React.FC = () => {
       </header>
 
       <RivalRadio line={rivalLine} />
-      <SponsorStrip count={hits} moment="Racket hit" connected={agentStatus === 'connected'} showLink />
+      <SponsorStrip count={hits} moment="Racket hit" connected={agentStatus === 'connected' || httpRounds()} showLink />
 
       {/* Row 2: Section 9 & 19.2 Three-Column Body (expands to 30% / 40% / 30% during strategy pause) */}
       <div className="tennis-layout"

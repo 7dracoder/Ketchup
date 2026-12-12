@@ -56,6 +56,57 @@ export function agentSocketUrl(): string | null {
   return null;
 }
 
+/** The game socket, or null where the server can't hold one (Vercel functions). Rounds then go through `recordRound`. */
+export function gameSocketUrl(): string | null {
+  const url = agentSocketUrl();
+  return url && !/\.vercel\.app\//.test(url) ? url : null;
+}
+
+/** True when rounds are counted over HTTP because the host has no game socket. */
+export function httpRounds(): boolean {
+  return !gameSocketUrl() && agentHttpBase() !== null;
+}
+
+/** Report one finished live round over HTTP when the game has no socket. Resolves with any sponsor bonus. */
+export async function recordRound(matchId: string, game: string, round: number, winner: string): Promise<number> {
+  const base = agentHttpBase();
+  const query = hasWindow ? new URLSearchParams(window.location.search) : null;
+  if (!base || !matchId || !query || query.has('preview') || query.has('custom')) return 0;
+  await ensureGuest();
+  const token = getSessionToken();
+  if (!token) return 0;
+  try {
+    const response = await fetch(`${base}/rounds?tz=${tzOffset()}`, {
+      method: 'POST', keepalive: true,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ match_id: matchId, game, round, winner, campaign: query.get('campaign') || undefined }),
+    });
+    const data = (await response.json()) as { bonus?: number };
+    return response.ok ? data.bonus ?? 0 : 0;
+  } catch {
+    return 0; // offline: the round still plays, it just isn't counted
+  }
+}
+
+/** Unlock Pro with the owner's code. Resolves with an error message, or null once Pro is on. */
+export async function redeemCode(code: string): Promise<string | null> {
+  const base = agentHttpBase();
+  if (!hasWindow || !base) return 'Codes are unavailable in this build.';
+  await ensureGuest();
+  const token = getSessionToken();
+  try {
+    const response = await fetch(`${base}/billing/code`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify({ code }),
+    });
+    const data = (await response.json()) as { ok?: boolean; error?: string };
+    return data.ok ? null : data.error || 'That code didn’t work.';
+  } catch {
+    return 'Couldn’t reach the server.';
+  }
+}
+
 export function agentHttpBase(): string | null {
   const configured = env().VITE_AGENT_HTTP_URL;
   if (configured) return configured.replace(/\/+$/, '');
