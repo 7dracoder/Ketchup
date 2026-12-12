@@ -7,6 +7,8 @@ import type { Difficulty } from '../engine/CustomGame';
 export interface CampaignDraft {
   gameTitle?: string; item?: string; difficulty?: Difficulty; setting?: 'sunset' | 'midnight' | 'lagoon';
   brand: string; description: string; audience: string; message: string; callout: string; tagline?: string;
+  /** Short lines about what the brand does, rotated as in-game comments. */
+  brand_lines?: string[];
   logo: string; color: string; cta: string; url: string; game: Game['id'];
   points: number; dailyCap: number; budget: number; start: string; end: string;
 }
@@ -52,7 +54,8 @@ export function designGame(draft: CampaignDraft, request: string) {
   return sponsor<World>('/sponsor/design', 'POST', { brand, description, audience, request, current });
 }
 export const saveCampaign = (draft: CampaignDraft, slug?: string) =>
-  sponsor<Campaign>(slug ? `/campaigns/${slug}` : '/campaigns', slug ? 'PUT' : 'POST', draft);
+  sponsor<Campaign>(slug ? `/campaigns/${slug}` : '/campaigns', slug ? 'PUT' : 'POST',
+    { ...draft, brand_lines: (draft.brand_lines ?? []).map(line => line.trim()).filter(Boolean) });
 export const campaignAction = (slug: string, action: 'checkout' | 'pause' | 'resume') =>
   sponsor<{ purchase_url?: string; demo?: boolean }>(`/campaigns/${slug}/${action}`, 'POST');
 export const unlockCampaign = (slug: string, code: string) =>

@@ -94,6 +94,9 @@ function makeRoad() {
   return geometry;
 }
 
+const SPONSOR_ARCHES = [60, 155, 400, 465, 700, 850];
+const SIDE_BOARDS = [40, 75, 120, 235, 290, 389, 440, 520, 584, 660, 727, 800, 877, 905];
+
 function makeScenery(markers: RoadMarker[], accent: string) {
   const solid: Batch = { transforms: [], colors: [] };
   const lamps: Batch = { transforms: [], colors: [] };
@@ -151,6 +154,12 @@ function makeScenery(markers: RoadMarker[], accent: string) {
       }
     }
   }
+  // Sponsor arches over the road: two posts and a beam; the board faces the driver.
+  for (const d of SPONSOR_ARCHES) {
+    for (const side of [-1, 1]) box(side * 7.4, 3, d, .5, 6, .5, '#2f2d3d');
+    box(0, 6.1, d, 15.3, 1.3, .5, '#2f2d3d');
+    box(0, 6.82, d, 15.3, .1, .54, accent, true);
+  }
   for (let i = 1; i <= 3; i++) {
     const distance = i * SECTOR_LENGTH;
     for (const side of [-1, 1]) box(side * 6.93, 2.8, distance, .46, 5.6, .7, '#363746');
@@ -184,7 +193,9 @@ function Hills() {
   </instancedMesh>;
 }
 
-export function DriftCourse({ markers, accent, board }: { markers: RoadMarker[]; accent: string; board: Texture | null }) {
+export function DriftCourse({ markers, accent, board, mark }: {
+  markers: RoadMarker[]; accent: string; board: Texture | null; mark: Texture | null;
+}) {
   const road = useMemo(makeRoad, []);
   const asphalt = useMemo(makeAsphalt, []);
   const scenery = useMemo(() => makeScenery(markers, accent), [markers, accent]);
@@ -195,9 +206,18 @@ export function DriftCourse({ markers, accent, board }: { markers: RoadMarker[];
     <Structures batch={scenery.solid} />
     <Structures batch={scenery.lamps} unlit />
     <Hills />
-    {board && [75, 235, 389, 584, 727, 877].map((d, i) => <mesh key={d}
+    {board && SIDE_BOARDS.map((d, i) => <mesh key={d}
       position={[roadX(d) + (i % 2 ? -9.2 : 9.2), 2.4, -d]} rotation={[0, i % 2 ? .8 : -.8, 0]}>
       <planeGeometry args={[6, 1.5]} /><meshBasicMaterial map={board} toneMapped={false} />
     </mesh>)}
+    {board && [...SPONSOR_ARCHES, SECTOR_LENGTH, SECTOR_LENGTH * 2].map(d => <mesh key={`arch${d}`}
+      position={[roadX(d), SPONSOR_ARCHES.includes(d) ? 6.1 : 5.5, -d + .27]}>
+      <planeGeometry args={[SPONSOR_ARCHES.includes(d) ? 5 : 3.2, SPONSOR_ARCHES.includes(d) ? 1.25 : .8]} />
+      <meshBasicMaterial map={board} toneMapped={false} />
+    </mesh>)}
+    {mark && SPONSOR_ARCHES.flatMap(d => [-1, 1].map(side => <mesh key={`mark${d}${side}`}
+      position={[roadX(d) + side * 5.6, 6.1, -d + .27]}>
+      <planeGeometry args={[1.1, 1.1]} /><meshBasicMaterial map={mark} toneMapped={false} />
+    </mesh>))}
   </>;
 }
