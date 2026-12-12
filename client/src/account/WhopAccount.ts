@@ -33,6 +33,8 @@ export interface AccountInfo {
   whop: boolean;
 }
 
+import { tapped } from '../ui/rivalFeed';
+
 const STORAGE_KEY = 'npc_whop_session';
 const HASH_KEY = 'whop_session';
 const hasWindow = typeof window !== 'undefined';
@@ -334,4 +336,114 @@ export async function fetchAccount(fresh = false, signal?: AbortSignal): Promise
   } catch {
     return null;
   }
+}
+
+// The game's socket over HTTP, for hosts with no WebSocket (Vercel functions).
+//
+// It looks like a WebSocket to the SDK client and to AgentClient: `send` keeps
+// every message of the match in order, and batches go to POST /rival/sync. The
+// reply holds what the agents sent back (`ready`, `player_read`,
+// `strategy_update`), handed to `onmessage` as if the socket had delivered it.
+// Nothing here blocks the game: a slow or failed batch is sent again later.
+
+type Listener = ((event: { data: string }) => void) | null;
+
+const BATCH = 100;
+const POLL_MS = 5000;     // ask again for a look that finished after the last reply
+const IDLE_MS = 60000;    // stop asking once nobody has played for a minute
+
+export class HttpSocket {
+  readyState = 0;
+  onopen: (() => void) | null = null;
+  onmessage: Listener = null;
+  onclose: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  private log: Record<string, unknown>[] = [];
+  private sent = 0;
+  private busy = false;
+  private dead = false;
+  private soon: ReturnType<typeof setTimeout> | null = null;
+  private poll: ReturnType<typeof setInterval> | null = null;
+  private lastPlay = Date.now();
+  private readonly url: string;
+
+  constructor(url: string) {
+    const parsed = new URL(url, window.location.href);
+    parsed.searchParams.delete('session'); // the token goes in a header, never in a logged URL
+    this.url = parsed.toString();
+    setTimeout(() => {
+      if (this.dead) return;
+      this.readyState = 1;
+      this.onopen?.();
+    }, 0);
+    this.poll = setInterval(() => {
+      if (this.log.length && Date.now() - this.lastPlay < IDLE_MS && document.visibilityState === 'visible') this.flush();
+    }, POLL_MS);
+  }
+
+  send(text: string) {
+    if (this.readyState !== 1) return;
+    const message = JSON.parse(text) as Record<string, unknown>;
+    if (message.type === 'frames') return; // pictures are too large to post; they stay on the socket path
+    this.log.push(message);
+    this.lastPlay = Date.now();
+    if (message.type === 'setup' || message.type === 'round_end') this.flush();
+    else if (!this.soon) this.soon = setTimeout(() => { this.soon = null; this.flush(); }, 1500);
+  }
+
+  close() {
+    this.dead = true;
+    this.readyState = 3;
+    if (this.soon) clearTimeout(this.soon);
+    if (this.poll) clearInterval(this.poll);
+    this.onclose?.();
+  }
+
+  private async flush() {
+    if (this.busy || this.dead || !this.log.length) return;
+    this.busy = true;
+    const start = this.sent;
+    const batch = this.log.slice(start, start + BATCH);
+    try {
+      await ensureGuest();
+      const token = getSessionToken();
+      const response = await fetch(this.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ match_id: this.log[0].match_id, start, messages: batch }),
+      });
+      const data = (await response.json()) as { messages?: unknown[]; known?: boolean };
+      if (!response.ok) {
+        if (response.status === 401 || response.status === 422) this.close();
+        return;
+      }
+      if (data.known === false) {
+        if (start === 0) this.close(); // the server refused this game's setup
+        else this.sent = 0;           // another server instance: send the whole match again
+      } else {
+        this.sent = start + batch.length;
+      }
+      for (const message of data.messages ?? []) {
+        if (!this.dead) this.onmessage?.({ data: JSON.stringify(message) });
+      }
+    } catch {
+      // offline or slow: the batch stays and goes with the next one
+    } finally {
+      this.busy = false;
+      if (!this.dead && this.sent < this.log.length && !this.soon) {
+        this.soon = setTimeout(() => { this.soon = null; this.flush(); }, 400);
+      }
+    }
+  }
+}
+
+/** The game's socket: a WebSocket where the host holds one, else the same messages in batches over HTTP. */
+export function rivalSocket(): { url: string; WebSocket: new (url: string) => WebSocket } | null {
+  const url = gameSocketUrl();
+  if (url) return { url, WebSocket: tapped(globalThis.WebSocket) };
+  const base = agentHttpBase();
+  if (!hasWindow || !base || !httpRounds()) return null;
+  const query = new URLSearchParams(window.location.search);
+  if (query.has('preview') || query.has('custom')) return null;
+  return { url: `${base}/rival/sync`, WebSocket: tapped(HttpSocket as unknown as new (url: string) => WebSocket) };
 }

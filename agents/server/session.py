@@ -239,6 +239,8 @@ class Session:
         # who is playing (set by the app from the Whop session before `on_setup`)
         self.user: dict[str, Any] | None = None  # {"id", "name", "picture"} when signed in
         self.adaptive = True                     # False: free plan, the opponent keeps its default behaviour
+        self.fairness: Any = None                # free plan: a code-only adapter (no model) that keeps the match fair
+        self.counts_progress = True              # False when the game reports its rounds itself (POST /rounds)
         self.remember_player = True
         self.profiles = ProfileStore(settings.profiles_dir)
         self.progress = ProgressStore(settings.progress_dir)
@@ -365,6 +367,8 @@ class Session:
     # ------------------------------------------------------------ streaks, points, the daily goal
 
     def _progress_key(self) -> tuple[str, str] | None:
+        if not self.counts_progress:
+            return None
         if not self.user or not self.user.get("id") or self.match is None:
             return None
         if self.match.setup.get("mode", "live") == "practice":
@@ -984,7 +988,7 @@ class Session:
         enough and there is news since it started. A long break can ask for
         one deeper look, which waits for the others to land and runs alone.
         """
-        if self.parts.adapter is None or not self.settings.adapt or not self.adaptive or not self.settings.larger_loop or self.match is None:
+        if self._looker() is None or not self.settings.adapt or not self.settings.larger_loop or self.match is None:
             return
         if self.socket is None:
             return  # the game has gone. A look now would be a paid call for nobody.
@@ -1027,6 +1031,10 @@ class Session:
         elif now < self._adapt_not_before:
             return  # the last look decided to wait, so give play a moment before looking again
         self._start_look("quick", self.settings.patience * self._update_seconds() + self.settings.grace)
+
+    def _looker(self) -> Any:
+        """The adapter that runs the looks: the real one on the paid plan, the code-only fairness one on the free plan."""
+        return self.parts.adapter if self.adaptive else self.fairness
 
     def _needs_later_round(self) -> bool:
         """Must the next look wait until the player is playing a later round than the last change saw?
@@ -1071,7 +1079,7 @@ class Session:
         assert match is not None
         began = time.monotonic()
         try:
-            update = await asyncio.wait_for(self.parts.adapter.adapt(match, source), timeout)  # type: ignore[union-attr]
+            update = await asyncio.wait_for(self._looker().adapt(match, source), timeout)
         except asyncio.TimeoutError:
             self.trace(trace_message(
                 "adapter", "error",
@@ -1096,7 +1104,7 @@ class Session:
 
     def _adapter_is_waiting(self) -> bool:
         """Is the adapter holding a ready step for this match? An adapter without `waiting` never is."""
-        waiting = getattr(self.parts.adapter, "waiting", None)
+        waiting = getattr(self._looker(), "waiting", None)
         if not callable(waiting):
             return False
         try:

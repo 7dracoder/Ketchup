@@ -728,6 +728,7 @@ It carries the new behaviour and the words for the break screen: what the agent 
 | `tested` | object, optional | Reserved for a writer that tests rule sets before answering (none on this stack yet). It says what was measured, the target, which rule set was kept and how close it came, and every rule set it tried. |
 | `new_values` | object, optional | Values the agent server added, in the same shape as in `ready`: `label`, `kind`, and `event` and `field` when it counts one. |
 | `settings` | object, optional | The settings to change, by name. The game applies them when the next round starts. |
+| `difficulty` | object, optional | How hard the NPCs play this player now, for an on-screen meter. See [The difficulty meter](#the-difficulty-meter). Sent on every update the adapter makes, holding ones too. |
 | `behaviour` | object | The whole new behaviour. It replaces the old one. |
 
 ```json
@@ -873,6 +874,40 @@ Practice runs show which option wins more often against which practice player. T
 - **A rule fairness took off never comes back as a rule.** Its option's weight stays capped under what it was.
 - **A rule that decides almost every pick** (80% or more over at least 5 picks) isn't about a situation any more, so the next look takes it off.
 - These thresholds are settings. [running.md](running.md#settings) lists them.
+- **The free plan keeps the fairness check.** It runs in code with no model call: the dials move and what is already in play can ease, but no rule is written. So every player gets `difficulty`.
+
+### The difficulty meter
+
+`strategy_update.difficulty` is counted in code from the play and the settings, never written by a model.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `level` | number | 0 to 100. How hard the NPCs play this player now. 50 is the play the match started with. |
+| `was` | number | The same count for the play before this update. |
+| `move` | string | `"up"`, `"down"` or `"hold"`: `level` against `was`. |
+| `why` | string | The first `plan` line: why it moved or held. |
+| `player_share` | number | The player's share of the window the fair band reads (above), 0 to 1, as the band tests it. |
+| `won`, `of` | number | Rounds the player won, of the rounds in that window so far. |
+| `band` | array | The fair band, `[low, high]`, like `[0.4, 0.6]`. |
+| `counter` | number | 0 to 1. The biggest share of one decision's picks the play moves away from the game's first play, at the latest read and with each rule counted by how often it fires. |
+| `dials` | object | Each fairness dial by name, from -1 (at its easiest end) through 0 (where it started) to 1 (at its hardest end). |
+
+`level` is `50 + 50 × lean`, cut to 0–100. `lean` is `counter` when the game has no dials, else the mean of `counter` and the dials' mean.
+
+## Over HTTP, with no WebSocket
+
+A host that can't hold a socket (Vercel functions) gets the same messages over `POST /rival/sync`, with the player's session token as `Authorization: Bearer …`.
+
+```json
+{"match_id": "m_001", "start": 0, "messages": [{"type": "setup", "...": "..."}, {"type": "event", "...": "..."}]}
+```
+
+- `messages` is the next part of what the game would have sent on the socket: `setup` first, then `event` and `round_end`. `start` is where it begins in the match's own log, `setup` being 0. A part sent twice is taken in once.
+- The reply is `{"messages": [...], "known": true}`: everything the agents sent since the last reply, like `ready`, `player_read` and `strategy_update`. It may wait up to `NPC_SYNC_WAIT_SECONDS` for a read or a look in flight. The game never waits for it.
+- `"known": false` means this server does not hold the match (another instance took the request). Send the whole log again from `start` 0.
+- `frames` are not posted: pictures stay on the socket.
+- The game counts its rounds with `POST /rounds`, as before. The sync does not count them again.
+- Model calls keep the same plan gate as the socket. A free player's batch runs no designer, no watcher and no rule writer.
 
 ## 8. error
 

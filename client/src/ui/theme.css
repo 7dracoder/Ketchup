@@ -585,10 +585,47 @@ button { font: inherit; }
 .bilt-how summary { cursor: pointer; font-weight: 700; }
 .bilt-how p { margin-top: 8px; }
 
-.rival-radio { display: flex; align-items: center; gap: 12px; padding: 6px clamp(12px, 3vw, 40px); background: var(--surface); color: var(--ink); border-bottom: 1px solid var(--border); font-size: .875rem; }
-.rival-radio strong { color: var(--accent); }
-.rival-radio span { flex: 1; }
-.rival-radio button { flex-shrink: 0; }
+/* The rival's side chat: the whole match conversation and the difficulty meter (RivalChat.tsx). */
+.rival-rail npc-panel { min-height: 0; flex: 0 1 auto; max-height: 40%; overflow: auto; }
+.rival-chat { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; background: var(--surface); color: var(--ink); font-size: .875rem; }
+.rival-chat-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.rival-chat-head strong { display: block; line-height: 1.2; }
+.rival-chat-head small { display: block; font-size: 11px; }
+.rival-avatar { display: grid; place-items: center; width: 30px; height: 30px; flex-shrink: 0; border-radius: 50%; background: var(--accent); color: var(--bg); font-weight: 800; }
+.rival-toggle, .rival-peek { display: none; }
+.rival-chat-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.rival-meter { display: grid; gap: 6px; padding: 12px 14px; border-bottom: 1px solid var(--border); background: var(--subtle); }
+.rival-meter-row { display: flex; justify-content: space-between; align-items: baseline; color: var(--ink-2); font-size: 12px; }
+.rival-meter-row b { color: var(--ink); font-family: var(--font-mono); font-size: 18px; font-weight: 700; }
+.meter-bar { position: relative; height: 8px; border-radius: 4px; background: var(--sunken); overflow: hidden; }
+.meter-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: var(--accent); transition: width .4s ease; }
+.meter-bar em { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink-3); }
+.share-bar s { position: absolute; top: 0; bottom: 0; background: var(--border-strong); }
+.share-bar i { background: var(--green); opacity: .9; }
+.share-bar[data-fair=under] i { background: var(--amber); }
+.share-bar[data-fair=over] i { background: var(--red); }
+.rival-move { margin: 0; font-size: 12px; color: var(--ink-2); }
+.rival-move[data-move=up] span { color: var(--red); }
+.rival-move[data-move=down] span { color: var(--green); }
+.rival-meter small { font-size: 11px; }
+.rival-log { list-style: none; margin: 0; padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; flex: 1; min-height: 120px; }
+.rival-log li { display: grid; gap: 2px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--sunken); }
+.rival-log li small { font-family: var(--font-mono); font-size: 11px; color: var(--ink-3); }
+.rival-log li[data-kind=note] { background: transparent; border: 1px dashed var(--border-strong); color: var(--ink-2); font-size: 12px; }
+.tennis-rival-drawer { display: none; }
+@media (max-width: 1020px) {
+  /* A drawer above the game: closed it is one row, open it pushes the game down. It never covers play. */
+  .match-layout .rival-rail { grid-column: 1 / -1; grid-row: 1; height: auto; border-bottom: 1px solid var(--border); }
+  .match-layout:has(.rival-rail) main { grid-row: 2; }
+  .rival-rail npc-panel { display: none; }
+  .rival-toggle { display: inline-flex; }
+  .rival-peek { display: block; margin: 0; padding: 0 14px 8px 54px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rival-chat[data-open=false] .rival-chat-body { display: none; }
+  .rival-chat[data-open=false] .rival-chat-head { border-bottom: 0; }
+  .rival-chat[data-open=true] .rival-log { max-height: 240px; }
+  .match-layout:has(.rival-rail) .three-viewport { height: calc(100dvh - 52px - 84px); }
+  .tennis-rival-drawer { display: block; border-bottom: 1px solid var(--border); }
+}
 
 /* /embed/<game>: the game alone inside another site's iframe. */
 .embed .topbar, .embed .match-panel { display: none; }
