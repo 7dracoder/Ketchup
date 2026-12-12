@@ -301,6 +301,12 @@ async def finish_sign_in(code: str, state: str, *, client: httpx.AsyncClient | N
     try:
         tokens = await client.post(f"{API_BASE}/oauth/token", json=body)
         if tokens.status_code >= 400:
+            try:
+                reason = tokens.json()
+                reason = f"{reason.get('error', '')}: {str(reason.get('error_description', ''))[:200]}"
+            except ValueError:
+                reason = ""
+            print(f"[whop] Token exchange refused: HTTP {tokens.status_code} {reason}")  # OAuth error codes only, no secrets
             raise SignInError(f"The sign-in was refused (HTTP {tokens.status_code}).")
         access_token = tokens.json().get("access_token")
         if not access_token:

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Client } from '../../../agents/sdk/js/client.js';
-import { agentSocketUrl, ensureGuest, withSession } from '../account/WhopAccount';
+import { ensureGuest, fetchRivalLine, gameSocketUrl, httpRounds, recordRound, withSession } from '../account/WhopAccount';
 import { MatchLayout } from '../ui/MatchLayout';
 import { GameHud } from '../ui/GameHud';
-import { confirmBonus, SponsorLink, SponsorStrip } from '../ui/Sponsor';
+import { confirmBonus, SponsorBurst, SponsorLink, SponsorMarquee, SponsorStrip, sponsorMoment } from '../ui/Sponsor';
 import type { CustomGame } from '../engine/CustomGame';
 import {
   ARCADE, SIGNALS, rivalTile, signalWinner, tilePosition, tileResult,
@@ -18,6 +18,7 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
   const details = ARCADE[game];
   const total = custom?.rounds ?? details.setup.plan.rounds;
   const agent = useRef<Client | null>(null);
+  const localMatch = useRef('');
   const previous = useRef<Signal | Position | 'none'>('none');
   const [match, setMatch] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -31,9 +32,10 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
   const [rivalNote, setRivalNote] = useState('');
 
   useEffect(() => {
-    if (custom || !agentSocketUrl()) { setConnection('local'); return; }
+    localMatch.current = custom ? '' : `${game}-${crypto.randomUUID()}`;
+    if (custom || !gameSocketUrl()) { setConnection('local'); return; }
     let active = true;
-    const setup = { ...details.setup, match_id: `${game}-${crypto.randomUUID()}` };
+    const setup = { ...details.setup, match_id: localMatch.current };
     const socket = new Client(setup, {
       bufferBeforeConnect: true,
       onMessage: (message) => {
@@ -48,7 +50,7 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
     });
     agent.current = socket;
     void (async () => {
-      const url = agentSocketUrl();
+      const url = gameSocketUrl();
       if (!url) { setConnection('local'); return; }
       await ensureGuest();
       if (!active) return;
@@ -80,6 +82,9 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
     setScore(next);
     setResult(winner);
     agent.current?.roundEnd({ round, winner, how: winner === 'none' ? 'draw' : 'win', score: next, brk: false });
+    if (!agent.current) void recordRound(localMatch.current, game, round, winner).then((points) => { if (points) confirmBonus(points); });
+    if (winner === 'player') sponsorMoment(game === 'tile-tactics' ? 'Three in a row' : 'Round won');
+    if (!agent.current) void fetchRivalLine(game, round, winner, next.player, next.rival).then((line) => { if (line) setRivalNote(line); });
   };
 
   const playSignal = (player: Signal) => {
@@ -158,10 +163,9 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
   return (
     <MatchLayout line={rivalNote || (game === 'signal-duel' ? 'Pick your first signal. Let’s see how you open.' : 'Your move. Three in a row takes the board.')} game={game} matchId={matchId}
       connection={connection === 'connected' ? 'Rival connected' : connection === 'local' ? 'Local play' : 'Connecting rival…'}
-      sponsor={<SponsorStrip connected={connection === 'connected'} showLink={false}
-        count={signals ? 1 : board.filter(mark => mark === 'player').length}
-        moment={game === 'tile-tactics' ? 'Tile placed' : signals ? `${signalNames[signals.player]} played` : 'Signal played'} />}>
+      sponsor={<SponsorStrip connected={connection === 'connected' || httpRounds()} />}>
       <main className="arcade-match" style={{ '--game-art': `url(/art/${game}.webp)` } as React.CSSProperties}>
+        <SponsorBurst />
         <GameHud {...score} detail={`Round ${round} of ${total}`} pause={() => setPaused(!paused)} paused={paused} />
         {paused ? <div className="game-menu">
           <strong>Paused</strong>
@@ -169,6 +173,7 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
           <button className="btn btn-primary" onClick={() => setPaused(false)}>Resume play</button>
           <a href={custom ? '/create' : '/'} className="btn">{custom ? 'Game studio' : 'All games'}</a>
         </div> : <section className="stack arcade-board">
+          <SponsorMarquee />
           <h1>{custom?.title ?? details.title}</h1>
           <p className="muted arcade-rules">{details.rules}</p>
           {game === 'signal-duel' ? (

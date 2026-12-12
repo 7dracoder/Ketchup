@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Literal
 
 from PIL import Image
-from . import hosted
+from . import hosted, publish
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, TypeAdapter, field_validator, model_validator
 
 
@@ -67,6 +67,7 @@ class Draft(BaseModel):
     audience: str = Field(max_length=120)
     message: str = Field(max_length=90)
     callout: str = Field(max_length=70)
+    tagline: str = Field(default="", min_length=0, max_length=32)  # the in-game callout burst
     cta: str = Field(max_length=28)
     url: str = Field(max_length=500)
     logo: str = Field(default="", min_length=0, max_length=273090)
@@ -184,6 +185,7 @@ class Sponsors:
                 CREATE TABLE IF NOT EXISTS daily (
                     slug TEXT, player TEXT, day TEXT, points INTEGER, PRIMARY KEY(slug, player, day));
                 CREATE TABLE IF NOT EXISTS links (checkout TEXT PRIMARY KEY, url TEXT);
+                CREATE TABLE IF NOT EXISTS sources (slug TEXT, source TEXT, plays INTEGER, PRIMARY KEY(slug, source));
             """)
 
     @contextmanager
@@ -241,8 +243,12 @@ class Sponsors:
         day = today()
         with self.db() as db:
             if owner:
-                return [campaign(row, day) for row in db.execute(
+                items = [campaign(row, day) for row in db.execute(
                     "SELECT * FROM campaigns WHERE owner=? ORDER BY rowid DESC", (owner,))]
+                for item in items:
+                    item["sources"] = {row["source"]: row["plays"] for row in db.execute(
+                        "SELECT source, plays FROM sources WHERE slug=?", (item["slug"],))}
+                return items
             return [item for row in db.execute("SELECT * FROM campaigns WHERE payment IS NOT NULL")
                     if (item := campaign(row, day, public=True))["status"] == "live"]
 
@@ -281,7 +287,7 @@ class Sponsors:
             status = campaign(self.owned(db, owner, slug), today())["status"]
             if status not in (("live", "scheduled") if paused else ("paused",)):
                 raise Problem(409, "Campaign cannot change state.")
-            db.execute("UPDATE campaigns SET paused=? WHERE slug=?", (paused, slug))
+            db.execute("UPDATE campaigns SET paused=? WHERE slug=?", (int(paused), slug))  # Postgres: integer column
             return campaign(self.owned(db, owner, slug), today())
 
     def checkout(self, owner, slug):
@@ -302,6 +308,15 @@ class Sponsors:
             checkout = secrets.token_urlsafe(24)
             db.execute("UPDATE campaigns SET checkout=? WHERE slug=?", (checkout, slug))
             return checkout, None
+
+    def unlock(self, owner, slug):
+        """The owner code stands in for approval and payment."""
+        with self.db() as db:
+            row = self.owned(db, owner, slug)
+            if row["payment"] or json.loads(row["draft"])["end"] < today():
+                raise Problem(409, "Campaign already paid or expired.")
+            db.execute("UPDATE campaigns SET approved=1, checkout=NULL, payment=? WHERE slug=?", ("owner-" + slug, slug))
+            return campaign(self.owned(db, owner, slug), today())
 
     def checkout_result(self, checkout, url):
         with self.db() as db:
@@ -330,8 +345,8 @@ class Sponsors:
                 db.execute("UPDATE campaigns SET clicks=clicks+1 WHERE slug=?", (slug,))
             return item
 
-    def play(self, slug, game, player=None):
-        """No player: bind a new play. Otherwise settle one validated, distinct round."""
+    def play(self, slug, game, player=None, source="direct"):
+        """No player: bind a new play (counted under its source). Otherwise settle one validated, distinct round."""
         day = today()
         with self.db() as db:
             row = db.execute("SELECT * FROM campaigns WHERE slug=?", (slug,)).fetchone()
@@ -342,6 +357,8 @@ class Sponsors:
                 return None
             if player is None:
                 db.execute("UPDATE campaigns SET plays=plays+1 WHERE slug=?", (slug,))
+                db.execute("INSERT INTO sources VALUES(?,?,1) ON CONFLICT(slug, source) DO UPDATE SET plays=sources.plays+1",
+                           (slug, publish.source_tag(source)))
                 return slug
             key = (slug, player, day)
             used = db.execute("SELECT points FROM daily WHERE slug=? AND player=? AND day=?", key).fetchone()

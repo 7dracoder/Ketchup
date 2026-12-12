@@ -1,17 +1,18 @@
+import { useSyncExternalStore } from 'react';
 import { marketplace } from './api';
-import { fetchAccount, getSessionToken } from './WhopAccount';
+import { fetchAccount, getSessionToken, setCampaignSlug, setCampaignSource } from './WhopAccount';
 import { GAMES, type Game } from '../lobby/catalog';
 import type { Difficulty } from '../engine/CustomGame';
 
 export interface CampaignDraft {
   gameTitle?: string; item?: string; difficulty?: Difficulty; setting?: 'sunset' | 'midnight' | 'lagoon';
-  brand: string; description: string; audience: string; message: string; callout: string;
+  brand: string; description: string; audience: string; message: string; callout: string; tagline?: string;
   logo: string; color: string; cta: string; url: string; game: Game['id'];
   points: number; dailyCap: number; budget: number; start: string; end: string;
 }
 export interface Campaign extends CampaignDraft {
   slug: string; status: 'draft' | 'scheduled' | 'live' | 'paused' | 'ended';
-  plays: number; rounds: number; issued: number; clicks: number;
+  plays: number; rounds: number; issued: number; clicks: number; sources?: Record<string, number>;
 }
 export type Placement = Omit<Campaign, 'plays' | 'rounds' | 'issued' | 'clicks' | 'audience' | 'budget' | 'start' | 'end'>;
 type Sponsor = { company: string; token: string };
@@ -54,14 +55,24 @@ export const saveCampaign = (draft: CampaignDraft, slug?: string) =>
   sponsor<Campaign>(slug ? `/campaigns/${slug}` : '/campaigns', slug ? 'PUT' : 'POST', draft);
 export const campaignAction = (slug: string, action: 'checkout' | 'pause' | 'resume') =>
   sponsor<{ purchase_url?: string; demo?: boolean }>(`/campaigns/${slug}/${action}`, 'POST');
+export const unlockCampaign = (slug: string, code: string) =>
+  sponsor<{ unlocked: boolean; campaign: Campaign }>(`/campaigns/${slug}/checkout`, 'POST', { code });
 export const liveCampaigns = () => marketplace<{ campaigns: Placement[] }>('/campaigns');
 export function trackClick(slug: string) {
   void marketplace(`/campaigns/${encodeURIComponent(slug)}/click`, 'POST').catch(() => {});
 }
 
 const pathFor = (game: Game['id']) => GAMES.find(g => g.id === game)!.href;
-export const campaignUrl = (c: Placement) =>
-  `${location.origin}${pathFor(c.game)}?campaign=${encodeURIComponent(c.slug)}`;
+export const campaignUrl = (c: Placement, source = 'direct') =>
+  `${location.origin}${pathFor(c.game)}?campaign=${encodeURIComponent(c.slug)}&src=${source}`;
+/** The game alone, for an iframe on another site. */
+export const embedUrl = (c: Placement, source = 'embed') =>
+  `${location.origin}/embed/${c.game}?c=${encodeURIComponent(c.slug)}&src=${source}`;
+export type Publishing = {
+  shares: string[]; itch: { connected: boolean; user: string | null };
+  portals: { id: string; name: string; submit: string; steps: string[] }[];
+};
+export const publishOptions = () => sponsor<Publishing>('/publish');
 
 export function previewCampaign(draft: CampaignDraft) {
   const tab = window.open('about:blank', '_blank');
@@ -73,14 +84,35 @@ export function previewCampaign(draft: CampaignDraft) {
 }
 
 let current: Placement | null = null;
+const listeners = new Set<() => void>();
 export const activeCampaign = () => current;
 export const isPreview = () => current?.status === 'draft';
+/** The campaign on screen. Re-renders when one arrives after the game has started. */
+export const useCampaign = () => useSyncExternalStore((on) => { listeners.add(on); return () => listeners.delete(on); }, activeCampaign);
+
+function show(placement: Placement, game: Game['id']) {
+  current = placement;
+  setCampaignSlug(placement.status === 'live' ? placement.slug : null);
+  document.title = `${placement.brand} · ${GAMES.find(g => g.id === game)!.title} | Ketchup`;
+  listeners.forEach((on) => on());
+}
+
+/** A plain game link plays with whichever live campaign sponsors that game. Never delays the game. */
+function findSponsor(game: Game['id']) {
+  void liveCampaigns().then(({ campaigns }) => {
+    const placement = campaigns.find(c => c.game === game && c.status === 'live' && c.url.startsWith('https://'));
+    if (placement && !current) show(placement, game);
+  }).catch(() => { /* no ads this time */ });
+}
 
 // Resolve the creative before mounting the scene. Ordinary games never wait for this API.
 export async function launchGame(game: Game['id'], mount: () => void) {
   const params = new URLSearchParams(location.search);
   const preview = params.has('preview');
-  const slug = params.get('campaign');
+  const embedded = location.pathname.startsWith('/embed/');
+  if (embedded) document.documentElement.classList.add('embed');
+  const slug = params.get('campaign') ?? params.get('c');
+  setCampaignSource(params.get('src') || (embedded ? 'embed' : 'direct'));
   if (preview || slug !== null) {
     const root = document.getElementById('root')!;
     root.textContent = 'Loading campaign…';
@@ -93,8 +125,7 @@ export async function launchGame(game: Game['id'], mount: () => void) {
       ]);
       if (placement.game !== game || placement.status !== (preview ? 'draft' : 'live')
         || !placement.url.startsWith('https://') || (!preview && placement.slug !== slug)) throw new Error();
-      current = placement;
-      document.title = `${placement.brand} · ${GAMES.find(g => g.id === game)!.title} | Ketchup`;
+      show(placement, game);
     } catch {
       const back = document.createElement('a');
       back.href = preview ? '/sponsor' : '/';
@@ -106,4 +137,5 @@ export async function launchGame(game: Game['id'], mount: () => void) {
     }
   }
   mount();
+  if (!preview && slug === null && !params.has('custom')) findSponsor(game);
 }

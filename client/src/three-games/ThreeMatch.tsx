@@ -5,15 +5,15 @@ import driftSetup from '../../../agents/examples/neon-drift/setup.json';
 import orbSetup from '../../../agents/examples/orb-rush/setup.json';
 import stackSetup from '../../../agents/examples/sky-stack/setup.json';
 import runSetup from '../../../agents/examples/dash-run/setup.json';
-import { activeCampaign, isPreview } from '../account/campaigns';
+import { activeCampaign, isPreview, useCampaign } from '../account/campaigns';
 import { HEAT_SECONDS, RunHeat, StackHeat } from '../engine/Skyline';
 import { RunStage, StackStage } from './SkylineStages';
-import { agentSocketUrl, ensureGuest, withSession } from '../account/WhopAccount';
+import { ensureGuest, fetchRivalLine, gameSocketUrl, httpRounds, recordRound, withSession } from '../account/WhopAccount';
 import { DriftHeat, OrbHeat, ORB_SECONDS, ORB_TARGET, SECTOR_LENGTH, TRACK_LENGTH, zone, type Controls, type Pace, type Route, type Zone } from '../engine/ThreeArcade';
 import { MatchLayout } from '../ui/MatchLayout';
 import { MaterialReflections } from '../scene/MaterialReflections';
 import { GameHud } from '../ui/GameHud';
-import { confirmBonus, SponsorLink, SponsorStrip } from '../ui/Sponsor';
+import { confirmBonus, SponsorBurst, SponsorLink, SponsorStrip, sponsorMoment } from '../ui/Sponsor';
 import { difficultyFactor, type CustomGame } from '../engine/CustomGame';
 import { DriftStage, OrbStage } from './Stages';
 
@@ -92,7 +92,7 @@ function hud(heat: Heat) {
 
 export function ThreeMatch({ game, custom }: { game: ThreeGame; custom?: CustomGame }) {
   const details = definitions[game];
-  const campaign = activeCampaign();
+  const campaign = useCampaign();
   const title = custom?.title || campaign?.gameTitle || details.title;
   const item = campaign?.item || details.moment;
   const total = custom?.rounds ?? details.setup.plan.rounds;
@@ -101,6 +101,7 @@ export function ThreeMatch({ game, custom }: { game: ThreeGame; custom?: CustomG
   const input = useRef(emptyControls());
   const lastZone = useRef<Zone | 'none'>('none');
   const agent = useRef<Client | null>(null);
+  const localMatch = useRef('');
   const [match, setMatch] = useState(0);
   const [matchId, setMatchId] = useState('');
   const [heat, setHeat] = useState<Heat>(() => createHeat(game, 1, custom));
@@ -112,14 +113,16 @@ export function ThreeMatch({ game, custom }: { game: ThreeGame; custom?: CustomG
   const [rivalNote, setRivalNote] = useState('');
   const nextPaint = useRef(0);
   const resultSent = useRef(false);
+  const boosted = useRef(false);
   const lastRound = heat.round >= total;
   const timed = heat instanceof RunHeat || heat instanceof StackHeat;
   const showHeat = timed && (phase === 'playing' || phase === 'paused');
 
   useEffect(() => {
-    if (offline || !agentSocketUrl()) { setConnection('Local play'); return; }
-    let active = true;
     const id = `${game}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    localMatch.current = offline ? '' : id;
+    if (offline || !gameSocketUrl()) { setConnection('Local play'); return; }
+    let active = true;
     const session = new Client({ ...details.setup, match_id: id }, {
       bufferBeforeConnect: true,
       onMessage: (message) => {
@@ -132,7 +135,7 @@ export function ThreeMatch({ game, custom }: { game: ThreeGame; custom?: CustomG
     });
     agent.current = session;
     void (async () => {
-      const url = agentSocketUrl();
+      const url = gameSocketUrl();
       if (!url) { setConnection('Local play'); return; }
       await ensureGuest();
       if (!active) return;
@@ -212,7 +215,13 @@ export function ThreeMatch({ game, custom }: { game: ThreeGame; custom?: CustomG
         hadEvent = true;
         lastZone.current = heat.kind === 'orb-rush' ? zone(heat.player.x) : zone(heat.x);
         agent.current?.event(event.name, { round: heat.round, by: 'player', data: event.data });
+        const moment = event.data.result === 'perfect' ? 'Perfect' : event.name === 'pickup' ? 'Crystal'
+          : event.data.result === 'collected' ? 'Token' : '';
+        if (moment) sponsorMoment(moment); // rate-limited inside the burst
       }
+      const boosting = heat.kind === 'neon-drift' && heat.effect === 'boost';
+      if (boosting && !boosted.current) sponsorMoment('Boost');
+      boosted.current = boosting;
     }
     if (hadEvent || heat.seconds >= nextPaint.current || heat.outcome !== null) {
       nextPaint.current = heat.seconds + .1;
@@ -223,6 +232,9 @@ export function ThreeMatch({ game, custom }: { game: ThreeGame; custom?: CustomG
       const next = { player: score.player + Number(heat.outcome === 'player'), rival: score.rival + Number(heat.outcome === 'rival') };
       agent.current?.roundEnd({ round: heat.round, winner: heat.outcome, score: next,
         how: heat.outcome === 'none' ? 'draw' : race ? 'finish_line' : game === 'orb-rush' ? 'orb_score' : 'time_up', brk: false });
+      if (!agent.current) void recordRound(localMatch.current, game, heat.round, heat.outcome).then((points) => { if (points) confirmBonus(points); });
+      if (heat.outcome === 'player') sponsorMoment(race ? 'Finish line' : 'Round won');
+      if (!agent.current) void fetchRivalLine(game, heat.round, heat.outcome, next.player, next.rival).then((line) => { if (line) setRivalNote(line); });
       const result = heat.outcome === 'player' ? 'You took it.' : heat.outcome === 'none' ? 'We tied.' : 'That one’s mine.';
       const detail = heat.kind === 'neon-drift' ? `You hit ${heat.boosts} boost pads.`
         : `You scored ${heat.playerScore} to my ${heat.rivalScore}.`;
@@ -249,10 +261,9 @@ export function ThreeMatch({ game, custom }: { game: ThreeGame; custom?: CustomG
   const matchResult = score.player === score.rival ? 'Match tied' : score.player > score.rival ? 'You won the match' : 'Rival won the match';
   return (
     <MatchLayout line={rivalNote || `Ready for ${title}? Start the match when you’re ready.`} game={game} matchId={matchId} connection={`Rival · ${connection}`}
-      sponsor={<SponsorStrip connected={connection === 'Connected'} showLink={false}
-        count={heat.kind === 'neon-drift' ? heat.boosts : heat.playerScore}
-        moment={item} />}>
+      sponsor={<SponsorStrip connected={connection === 'Connected' || httpRounds()} />}>
       <main className="three-viewport" aria-label={`${title} 3D playfield`}>
+        <SponsorBurst />
           <GraphicsBoundary>
             <Canvas camera={{ position: race ? [0, 5.6, 11] : [0, 22, 17], fov: race ? 58 : 52 }} dpr={[1, 1.5]}
               onPointerDown={() => { if (phase === 'playing' && heat instanceof StackHeat) heat.drop(); }}

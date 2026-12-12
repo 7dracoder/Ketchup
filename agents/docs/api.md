@@ -18,7 +18,8 @@ Use `Authorization: Bearer <token>` on subsequent `/sponsor` requests, including
 - Editable JSON: `brand`, `description`, `audience`, `message`, `callout`, `cta`, HTTPS
   `url`, optional `logo` (empty string or static PNG data URL up to 200 KiB), `color`
   (`#rrggbb`), `game`, `points` (1–10), `dailyCap` (1–100), `budget` (1–100000),
-  `start` and `end` (inclusive UTC YYYY-MM-DD). The response adds `slug`, `status`,
+  `start` and `end` (inclusive UTC YYYY-MM-DD), and optional `tagline` (up to 32 characters,
+  shown as the in-game callout; games fall back to `callout`). The response adds `slug`, `status`,
   `plays`, `rounds`, `issued`, `clicks`.
 - Sky Stack, Dash Run and Neon Drift also accept optional `gameTitle` (44 characters),
   `item` (18 characters), `setting` (`sunset`, `midnight`, `lagoon`) and `difficulty`
@@ -28,18 +29,30 @@ Use `Authorization: Bearer <token>` on subsequent `/sponsor` requests, including
   settings, message, callout and CTA without saving or paying. Requires Claude and
   either local demo mode or `SPONSOR_AI=1`. Limit access before enabling paid calls.
 - POST `/sponsor/campaigns/{slug}/checkout` for `{purchase_url}` or local `{demo:true}`.
+  With a JSON body `{code}` matching the server's `OWNER_UNLOCK_CODE`, it returns
+  `{unlocked:true,campaign}` and the campaign is approved and paid without a checkout.
   POST `/pause` or `/resume` under that same campaign to change availability.
   See [running.md](running.md) for approval and checkout requirements.
+- `GET /sponsor/publish` returns `{shares,portals,itch}`: share networks, web game portals with
+  submit links and checklists, and whether an itch.io key is connected (`server/publish.py`).
+  The owner listing adds `sources`, plays per platform (`{"reddit":2,"embed":1}`).
+- Publishing links: `/embed/<game>?c=<slug>&src=embed` is the game alone for an iframe (only
+  `/embed/*` may be framed by other sites). Share and portal links add `src=<platform>`. Known
+  platforms: `direct`, `embed`, `x`, `facebook`, `reddit`, `linkedin`, `whatsapp`, `telegram`,
+  `discord`, `itch`, `crazygames`, `poki`, `gamedistribution`, `newgrounds`; anything else counts as `other`.
 - `GET /campaigns` returns `{campaigns}`; `GET /campaigns/{slug}` returns one live
   campaign. Neither exposes audience, budget, dates or stats. POST `/campaigns/{slug}/click`
   for an outbound CTA click.
 
-On `/ws` add `campaign=<slug>` alongside the **player** `session` token. Use the
+On `/ws` add `campaign=<slug>` (and optional `src=<platform>`) alongside the **player** `session` token. Use the
 matching live `setup.game` (`sky-stack`, `dash-run`, `tennis`, `neon-drift`, `orb-rush`, `signal-duel` or
 `tile-tactics`). Do not bind a campaign in previews; `preview=1` also disables binding.
 No message changes: the existing checked `round_end` awards a bonus once per round in
 the match, limited by remaining player UTC daily points and campaign budget. Paused,
-expired and exhausted campaigns award nothing.
+expired and exhausted campaigns award nothing. Hosts without WebSockets take the same
+round over HTTP: `POST /rounds` with `{match_id,game,round,winner,campaign,source}` (see running.md).
+A game opened without `campaign` loads the live campaign for its `game` from `GET /campaigns`
+in the background and binds it the same way once it arrives.
 
 ## What a game does to plug in
 

@@ -1,5 +1,4 @@
-import { useEffect, useState } from 'react';
-import { campaignUrl, liveCampaigns, type Placement } from '../account/campaigns';
+import { useState } from 'react';
 import { PlayerNav } from '../ui/PlayerNav';
 import { BrandMark } from '../ui/TopBar';
 import { customGameLink, savedGames, type CustomGame } from '../engine/CustomGame';
@@ -41,18 +40,6 @@ export function GameLibrary() {
   const [category, setCategory] = useState<Category>('All games');
   const [search, setSearch] = useState('');
   const [creations] = useState(savedGames);
-  const [campaigns, setCampaigns] = useState<Placement[]>([]);
-  useEffect(() => {
-    let active = true;
-    const refresh = () => {
-      void liveCampaigns().then(result => {
-        if (active) setCampaigns(result.campaigns);
-      }).catch(() => { if (active) setCampaigns([]); });
-    };
-    refresh();
-    window.addEventListener('focus', refresh);
-    return () => { active = false; window.removeEventListener('focus', refresh); };
-  }, []);
   const [spotlight, setSpotlight] = useState<Game>(GAMES[0]);
   const query = search.trim().toLowerCase();
   const filtered = GAMES.filter((game) => (
@@ -65,11 +52,6 @@ export function GameLibrary() {
     return `${custom.title} ${game.category} ${game.dimension}`.toLowerCase().includes(query) ? [{ game, custom }] : [];
   });
   const gameCount = filtered.length + filteredCreations.length;
-  const sponsored = campaigns.flatMap(c => {
-    const game = GAMES.find(g => g.id === c.game);
-    if (!game || (category !== 'All games' && category !== game.category && category !== game.dimension)) return [];
-    return `${c.brand} ${game.title} ${game.category} ${game.dimension}`.toLowerCase().includes(query) ? [{ c, game }] : [];
-  });
   const showFeatured = category === 'All games' && !query;
   const choose = (next: Category) => {
     setCategory(next);
@@ -116,22 +98,6 @@ export function GameLibrary() {
               </div>
             </section>
         ) : null}
-        {sponsored.length > 0 && <section className="catalog-section" aria-label="Sponsored games">
-          <div className="library-heading"><h2>Play & earn</h2><span>Sponsored games</span></div>
-          <div className="sponsored-grid">
-            {sponsored.map(({ c, game }) => (
-              <a className="campaign-tile" key={c.slug} href={campaignUrl(c)} style={{ '--brand': c.color } as React.CSSProperties}>
-                <img className="campaign-cover" src={gameCover(game.id)} alt="" />
-                <div>
-                  <div className="row">{c.logo && <img src={c.logo} alt="" />}Sponsored by {c.brand}</div>
-                  <strong>{c.gameTitle || game.title}</strong>
-                  <span>Up to +{c.points} Ketchup pts / round</span>
-                </div>
-                <i><Icon name="play" /></i>
-              </a>
-            ))}
-          </div>
-        </section>}
         <section className="catalog-section" aria-labelledby="catalog-title">
           <div className="library-heading"><h2 id="catalog-title">{query ? 'Search results' : category}</h2><span>{gameCount} {gameCount === 1 ? 'game' : 'games'}</span></div>
           <div className="category-filters" aria-label="Filter games">
@@ -141,7 +107,7 @@ export function GameLibrary() {
             {filtered.map((game) => <GameTile key={game.id} game={game} />)}
             {filteredCreations.map(({ game, custom }) => <GameTile key={custom.title} game={game} custom={custom} />)}
           </div>
-            : !sponsored.length && <p className="empty-library">No games found. Try another name or genre.</p>}
+            : <p className="empty-library">No games found. Try another name or genre.</p>}
         </section>
         <footer className="library-footer">
           <a href="/sponsor">Sponsor a game <span aria-hidden>↗</span></a>

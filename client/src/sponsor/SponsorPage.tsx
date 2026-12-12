@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  authenticate, campaignAction, campaignUrl, dashboard, logoutSponsor, previewCampaign,
-  saveCampaign, sponsorSession, type Campaign, type CampaignDraft,
+  authenticate, campaignAction, unlockCampaign, campaignUrl, dashboard, embedUrl, logoutSponsor, previewCampaign,
+  publishOptions, saveCampaign, sponsorSession, type Campaign, type CampaignDraft, type Publishing,
 } from '../account/campaigns';
+import { portalBuild } from './portalZip';
 import { GAMES, gameCover } from '../lobby/catalog';
 import { BrandMark } from '../ui/TopBar';
 import { CampaignEditor } from './CampaignEditor';
@@ -27,6 +28,89 @@ function ShareCampaign({ campaign }: { campaign: Campaign }) {
     }}>{copied ? 'Copied!' : 'Copy link'}</button>
     {manual && <input aria-label="Campaign URL" readOnly value={url} onFocus={event => event.target.select()} />}
   </>;
+}
+
+const shareNames: Record<string, string> = {
+  x: 'X', facebook: 'Facebook', reddit: 'Reddit', linkedin: 'LinkedIn', whatsapp: 'WhatsApp', telegram: 'Telegram', discord: 'Discord',
+};
+function shareIntent(network: string, url: string, text: string) {
+  const u = encodeURIComponent(url), t = encodeURIComponent(text);
+  return {
+    x: `https://twitter.com/intent/tweet?url=${u}&text=${t}`,
+    facebook: `https://www.facebook.com/sharer/sharer.php?u=${u}`,
+    reddit: `https://www.reddit.com/submit?url=${u}&title=${t}`,
+    linkedin: `https://www.linkedin.com/sharing/share-offsite/?url=${u}`,
+    whatsapp: `https://wa.me/?text=${t}%20${u}`,
+    telegram: `https://t.me/share/url?url=${u}&text=${t}`,
+  }[network];
+}
+
+function CopyField({ label, value }: { label: string; value: string }) {
+  const [copied, setCopied] = useState(false);
+  return <label className="creator-field">{label}
+    <span className="row">
+      <input readOnly value={value} onFocus={event => event.target.select()} />
+      <button type="button" className="btn" onClick={async () => {
+        try { await navigator.clipboard.writeText(value); setCopied(true); window.setTimeout(() => setCopied(false), 2000); }
+        catch { /* the field is selectable */ }
+      }}>{copied ? 'Copied!' : 'Copy'}</button>
+    </span>
+  </label>;
+}
+
+/** Take a live campaign off Ketchup: embed it, share it, or send it to a web game portal. */
+function Publish({ campaign, close }: { campaign: Campaign; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [options, setOptions] = useState<Publishing>();
+  const [problem, setProblem] = useState('');
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  useEffect(() => { publishOptions().then(setOptions, (error: Error) => setProblem(error.message)); }, []);
+  const title = campaign.gameTitle || GAMES.find(g => g.id === campaign.game)?.title || 'Ketchup';
+  const text = `Play ${title} on Ketchup, sponsored by ${campaign.brand}`;
+  const embed = embedUrl(campaign);
+  const sources = Object.entries(campaign.sources ?? {}).sort((a, b) => b[1] - a[1]);
+  return <dialog className="card publish" ref={dialog} aria-labelledby="publish-title" onCancel={event => { event.preventDefault(); close(); }}>
+    <div className="stack">
+      <div className="row between"><h2 id="publish-title">Publish {campaign.brand} · {title}</h2>
+        <button className="btn btn-sm" onClick={close}>Close</button></div>
+      <h3>Embed on a site</h3>
+      <CopyField label="Iframe" value={`<iframe src="${embed}" width="960" height="600" style="border:0" allow="autoplay; fullscreen; gamepad" allowfullscreen title="${title}"></iframe>`} />
+      <CopyField label="Direct link" value={campaignUrl(campaign, 'direct')} />
+      <h3>Share</h3>
+      <div className="row wrap">
+        {(options?.shares ?? Object.keys(shareNames)).map(network => {
+          const url = campaignUrl(campaign, network);
+          const intent = shareIntent(network, url, text);
+          return intent
+            ? <a key={network} className="btn" href={intent} target="_blank" rel="noopener noreferrer">{shareNames[network]} ↗</a>
+            : <button key={network} type="button" className="btn" onClick={() => void navigator.clipboard?.writeText(url)}>{shareNames[network]}: copy link</button>;
+        })}
+      </div>
+      <h3>Web game portals</h3>
+      {problem && <p role="alert">{problem}</p>}
+      {options?.portals.map(portal => <details key={portal.id}>
+        <summary>{portal.name}{portal.id === 'itch' ? (options.itch.connected ? ` · connected as ${options.itch.user}` : ' · connect itch.io') : ''}</summary>
+        <ol>{portal.steps.map(step => <li key={step}>{step}</li>)}</ol>
+        {portal.id === 'itch' && !options.itch.connected && <p className="muted">Add an itch.io API key as ITCHIO_API_KEY on the server to connect.</p>}
+        {portal.id === 'itch' && options.itch.connected && <p className="muted">Upload with <code>butler push ketchup-{campaign.slug}-itch.zip {options.itch.user}/&lt;game&gt;:html5</code></p>}
+        <div className="row wrap">
+          <button type="button" className="btn btn-primary" onClick={async () => {
+            const blob = await portalBuild({ title, brand: campaign.brand, src: embedUrl(campaign, portal.id), cover: new URL(gameCover(campaign.game), location.origin).href, steps: portal.steps, portal: portal.name });
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = `ketchup-${campaign.slug}-${portal.id}.zip`;
+            link.click();
+            window.setTimeout(() => URL.revokeObjectURL(link.href), 4000);
+          }}>Download portal build</button>
+          <a className="btn" href={portal.submit} target="_blank" rel="noopener noreferrer">Submit on {portal.name} ↗</a>
+        </div>
+      </details>)}
+      <h3>Plays by platform</h3>
+      {sources.length ? <div className="row wrap numbers">{sources.map(([source, plays]) =>
+        <span key={source}><b>{plays.toLocaleString()}</b> {shareNames[source] ?? options?.portals.find(p => p.id === source)?.name ?? source}</span>)}</div>
+        : <p className="muted">No plays yet. Each link above is tagged, so plays show up here by platform.</p>}
+    </div>
+  </dialog>;
 }
 
 function ArcadeFan() {
@@ -75,10 +159,11 @@ function Access({ busy, login }: {
   </main>;
 }
 
-function Checkout({ campaign, desk, busy, cancel, confirm }: {
-  campaign: Campaign; desk: Desk; busy: boolean; cancel: () => void; confirm: () => void;
+function Checkout({ campaign, desk, busy, cancel, confirm, redeem }: {
+  campaign: Campaign; desk: Desk; busy: boolean; cancel: () => void; confirm: () => void; redeem: (code: string) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [code, setCode] = useState('');
   useEffect(() => { dialog.current?.showModal(); }, []);
   return <dialog className="card" ref={dialog} aria-labelledby="payment-title"
     onCancel={event => { event.preventDefault(); if (!busy) cancel(); }}>
@@ -95,6 +180,14 @@ function Checkout({ campaign, desk, busy, cancel, confirm }: {
           {busy ? 'Processing…' : desk.demo ? 'Confirm demo payment' : 'Continue to checkout ↗'}
         </button>
       </div>
+      {!desk.demo && <form className="stack" onSubmit={event => { event.preventDefault(); redeem(code.trim()); }}>
+        <label className="creator-field">Have a code?
+          <span className="row">
+            <input value={code} onChange={event => setCode(event.target.value)} autoComplete="off" spellCheck={false} maxLength={200} />
+            <button type="submit" className="btn" disabled={busy || !code.trim()}>Apply</button>
+          </span>
+        </label>
+      </form>}
     </div>
   </dialog>;
 }
@@ -104,6 +197,7 @@ export function SponsorPage() {
   const [desk, setDesk] = useState<Desk>();
   const [editor, setEditor] = useState<Campaign | 'new'>();
   const [checkout, setCheckout] = useState<Campaign>();
+  const [publishing, setPublishing] = useState<Campaign>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -202,13 +296,16 @@ export function SponsorPage() {
                 <button className="btn btn-primary" disabled={busy} onClick={() => setCheckout(c)}>{desk.demo ? 'Demo checkout' : 'Checkout'}</button>
               </> : <>
                 {c.status === 'live' && <ShareCampaign campaign={c} />}
+                {c.status === 'live' && <button className="btn btn-primary" disabled={busy} onClick={() => setPublishing(c)}>Publish</button>}
                 {c.status !== 'ended' && <button className="btn" disabled={busy}
                   onClick={() => action(c, c.status === 'paused' ? 'resume' : 'pause')}>{c.status === 'paused' ? 'Resume' : 'Pause'}</button>}
               </>}
             </div>
           </article>)}
         </>}
-        {checkout && <Checkout campaign={checkout} desk={desk} busy={busy} cancel={() => setCheckout(undefined)} confirm={() => action(checkout, 'checkout')} />}
+        {publishing && <Publish campaign={publishing} close={() => setPublishing(undefined)} />}
+        {checkout && <Checkout campaign={checkout} desk={desk} busy={busy} cancel={() => setCheckout(undefined)} confirm={() => action(checkout, 'checkout')}
+          redeem={code => void run(async () => { await unlockCampaign(checkout.slug, code); setCheckout(undefined); await refresh(); })} />}
       </main>}
   </div>;
 }

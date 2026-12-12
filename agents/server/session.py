@@ -244,6 +244,7 @@ class Session:
         self.progress = ProgressStore(settings.progress_dir)
         self.sponsors: Sponsors | None = None
         self.campaign: str | None = None
+        self.source = "direct"  # where the player came from (publish.source_tag)
         self.tz = 0                              # the player's UTC offset in minutes, for their calendar day
         self._progress_started = False           # this match has been counted toward today's streak
         self._rounds_counted: set[Any] = set()   # round numbers already scored
@@ -381,7 +382,7 @@ class Session:
             self.trace(trace_message("server", "error", f"Could not record the match: {type(problem).__name__}"))
         if self.sponsors and self.campaign:
             try:
-                self.campaign = self.sponsors.play(self.campaign, key[1])
+                self.campaign = self.sponsors.play(self.campaign, key[1], source=self.source)
             except Exception as problem:
                 self.campaign = None
                 self.trace(trace_message("server", "error", f"Could not record sponsored play: {type(problem).__name__}"))

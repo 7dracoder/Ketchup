@@ -56,6 +56,75 @@ export function agentSocketUrl(): string | null {
   return null;
 }
 
+/** The game socket, or null where the server can't hold one (Vercel functions). Rounds then go through `recordRound`. */
+export function gameSocketUrl(): string | null {
+  const url = agentSocketUrl();
+  return url && !/\.vercel\.app\//.test(url) ? url : null;
+}
+
+/** True when rounds are counted over HTTP because the host has no game socket. */
+export function httpRounds(): boolean {
+  return !gameSocketUrl() && agentHttpBase() !== null;
+}
+
+/** Report one finished live round over HTTP when the game has no socket. Resolves with any sponsor bonus. */
+export async function recordRound(matchId: string, game: string, round: number, winner: string): Promise<number> {
+  const base = agentHttpBase();
+  const query = hasWindow ? new URLSearchParams(window.location.search) : null;
+  if (!base || !matchId || !query || query.has('preview') || query.has('custom')) return 0;
+  await ensureGuest();
+  const token = getSessionToken();
+  if (!token) return 0;
+  try {
+    const response = await fetch(`${base}/rounds?tz=${tzOffset()}`, {
+      method: 'POST', keepalive: true,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ match_id: matchId, game, round, winner, campaign: campaignSlug || undefined, source: campaignSource }),
+    });
+    const data = (await response.json()) as { bonus?: number };
+    return response.ok ? data.bonus ?? 0 : 0;
+  } catch {
+    return 0; // offline: the round still plays, it just isn't counted
+  }
+}
+
+/** The rival's AI line for a finished round, when the host has no game socket. Null when none comes back. */
+export async function fetchRivalLine(game: string, round: number, winner: string, player: number, rival: number): Promise<string | null> {
+  const base = agentHttpBase();
+  const token = getSessionToken();
+  if (!base || !token || !httpRounds()) return null;
+  try {
+    const response = await fetch(`${base}/rival/line`, {
+      method: 'POST', signal: AbortSignal.timeout(8000),
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ game, round, winner, player, rival, campaign: campaignSlug || undefined }),
+    });
+    const data = (await response.json()) as { line?: string | null };
+    return response.ok && data.line ? data.line : null;
+  } catch {
+    return null; // keep the local line
+  }
+}
+
+/** Unlock Pro with the owner's code. Resolves with an error message, or null once Pro is on. */
+export async function redeemCode(code: string): Promise<string | null> {
+  const base = agentHttpBase();
+  if (!hasWindow || !base) return 'Codes are unavailable in this build.';
+  await ensureGuest();
+  const token = getSessionToken();
+  try {
+    const response = await fetch(`${base}/billing/code`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify({ code }),
+    });
+    const data = (await response.json()) as { ok?: boolean; error?: string };
+    return data.ok ? null : data.error || 'That code didn’t work.';
+  } catch {
+    return 'Couldn’t reach the server.';
+  }
+}
+
 export function agentHttpBase(): string | null {
   const configured = env().VITE_AGENT_HTTP_URL;
   if (configured) return configured.replace(/\/+$/, '');
@@ -109,13 +178,23 @@ export function tzOffset(): number {
   return typeof Date === 'function' ? -new Date().getTimezoneOffset() : 0;
 }
 
+let campaignSlug: string | null = null;
+let campaignSource = 'direct';
+/** Where this player came from (a share, an embed, a portal), counted per campaign. */
+export function setCampaignSource(source: string): void {
+  campaignSource = /^[a-z0-9-]{1,24}$/.test(source) ? source : 'other';
+}
+/** The live campaign sponsoring this game (set by campaigns.ts), so its rounds earn the bonus. */
+export function setCampaignSlug(slug: string | null): void {
+  campaignSlug = slug;
+}
+
 /** Add the session token (if signed in) and the time zone to the game's WebSocket URL. */
 export function withSession(wsUrl: string): string {
   const token = getSessionToken();
   const params = [`tz=${tzOffset()}`];
   const query = hasWindow ? new URLSearchParams(window.location.search) : null;
-  const campaign = query?.get('campaign');
-  if (campaign && !query?.has('preview') && !query?.has('custom')) params.push(`campaign=${encodeURIComponent(campaign)}`);
+  if (campaignSlug && !query?.has('preview') && !query?.has('custom')) params.push(`campaign=${encodeURIComponent(campaignSlug)}`, `src=${campaignSource}`);
   if (token) params.push(`session=${encodeURIComponent(token)}`);
   return `${wsUrl}${wsUrl.includes('?') ? '&' : '?'}${params.join('&')}`;
 }

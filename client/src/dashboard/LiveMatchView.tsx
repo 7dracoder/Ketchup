@@ -13,7 +13,8 @@ import { WebcamHudPip } from './WebcamHudPip';
 import { PlayerNav } from '../ui/PlayerNav';
 import { loadMatchPanels } from '../ui/MatchLayout';
 import { isPreview } from '../account/campaigns';
-import { confirmBonus, SponsorStrip } from '../ui/Sponsor';
+import { confirmBonus, SponsorBurst, SponsorStrip, sponsorMoment } from '../ui/Sponsor';
+import { fetchRivalLine, httpRounds } from '../account/WhopAccount';
 
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
@@ -111,7 +112,6 @@ export const LiveMatchView: React.FC = () => {
   const [armZone, setArmZone] = useState<ArmZone>('center');
   const [armWing, setArmWing] = useState<StrokeWing>('forehand');
   const [swingFlashActive, setSwingFlashActive] = useState(false);
-  const [hits, setHits] = useState(0);
   const [showSidePanels, setShowSidePanels] = useState(true);
   const [showPausedArcs, setShowPausedArcs] = useState(true);
 
@@ -146,7 +146,6 @@ export const LiveMatchView: React.FC = () => {
     roundWinnersRef.current.clear();
     seenShotIdsRef.current.clear();
     setRecentShots([]);
-    setHits(0);
     setPauseColoredArcs([]);
     setShowPausedArcs(true);
     setPhase('ready');
@@ -218,12 +217,15 @@ export const LiveMatchView: React.FC = () => {
       sink: {
         onAgentEvent: (evt) => {
           agent.sendEvent(evt);
-          if (evt.name === 'shot' && evt.by === 'player') setHits(n => n + 1);
         },
         onAgentRoundEnd: (roundEnd) => {
           agent.sendRoundEnd(roundEnd);
           setRivalLine(`Point ${roundEnd.round}. ${roundEnd.winner === 'player' ? 'Nice point. You got past me.' : 'That point goes to me.'}`);
           setScore({ ...engine.getRenderState().score });
+          if (roundEnd.winner === 'player') sponsorMoment('Point won');
+          const { humanPoints, aiPoints } = engine.getRenderState().score;
+          void fetchRivalLine('tennis', roundEnd.round, roundEnd.winner, humanPoints, aiPoints)
+            .then((line) => { if (line) setRivalLine(line); });
           if (roundEnd.winner === 'player' || roundEnd.winner === 'opponent') {
             const w = roundEnd.winner;
             roundWinnersRef.current.set(roundEnd.round, w);
@@ -846,7 +848,7 @@ export const LiveMatchView: React.FC = () => {
       </header>
 
       <RivalRadio line={rivalLine} />
-      <SponsorStrip count={hits} moment="Racket hit" connected={agentStatus === 'connected'} showLink />
+      <SponsorStrip connected={agentStatus === 'connected' || httpRounds()} showLink />
 
       {/* Row 2: Section 9 & 19.2 Three-Column Body (expands to 30% / 40% / 30% during strategy pause) */}
       <div className="tennis-layout"
@@ -887,6 +889,7 @@ export const LiveMatchView: React.FC = () => {
         </aside>
 
         <main className="tennis-stage">
+          <SponsorBurst />
           <SceneSlot
             containerRef={sceneContainerRef}
             matchStateRef={matchStateRef}

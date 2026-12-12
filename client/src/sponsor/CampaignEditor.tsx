@@ -268,6 +268,9 @@ export function CampaignEditor({ initial, company, demo, busy, close, save, prev
           <label>Callout<input required maxLength={70} value={draft.callout} onChange={e => update({ callout: e.target.value })} />
             <small>Focus on your brand. Ketchup confirms earned points separately after the round.</small>
           </label>
+          <label>Tagline<input maxLength={32} placeholder={`${draft.brand.toUpperCase() || 'BRAND'} IT!`} value={draft.tagline ?? ''} onChange={e => update({ tagline: e.target.value })} />
+            <small>Pops up in the game at big moments. Leave empty to use the callout.</small>
+          </label>
           <label>Call to action<input required maxLength={28} value={draft.cta} onChange={e => update({ cta: e.target.value })} /></label>
         </> : <>
           <div><h2>Set the schedule</h2><p>Campaign dates and daily limits use UTC.</p></div>

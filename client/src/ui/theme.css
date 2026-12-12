@@ -250,11 +250,18 @@ button { font: inherit; }
   --amber: #ffc175;
   --blue: #bdadff;
   --shadow: none;
+  /* A quiet dot grid with faint diagonals and a warm glow, built only from the tokens above. */
+  --pattern:
+    radial-gradient(90% 60% at 50% -12%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 70%),
+    radial-gradient(circle at 1px 1px, var(--border-strong) 1px, transparent 1.5px) 0 0 / 24px 24px,
+    repeating-linear-gradient(135deg, transparent 0 46px, color-mix(in srgb, var(--subtle) 75%, transparent) 46px 47px),
+    var(--bg);
   color-scheme: dark;
-  background: var(--bg);
+  background: var(--pattern) fixed;
   color: var(--ink);
 }
-.arcade-dark, .arcade-dark #root { min-height: 100dvh; background: var(--bg); color: var(--ink); }
+.arcade-dark { min-height: 100dvh; }
+.arcade-dark #root, .arcade-dark body { min-height: 100dvh; background: transparent; color: var(--ink); }
 .arcade-dark .topbar { background: rgba(22, 22, 29, .92); }
 .ketchup-mark { display: block; flex: none; }
 .arcade-dark .btn-primary, .library .btn-primary { background: var(--accent); border-color: var(--accent); color: #191018; font-weight: 700; }
@@ -452,24 +459,6 @@ button { font: inherit; }
 @media (max-width: 360px) {
   .library-header .library-brand { font-size: 0; gap: 0; }
 }
-.sponsored-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 14px; margin-top: 14px; }
-.campaign-tile {
-  position: relative; isolation: isolate; overflow: hidden; display: flex; align-items: center; justify-content: space-between;
-  text-decoration: none; padding: 22px; gap: 12px; border-radius: 18px; background: var(--surface);
-  border: 1px solid color-mix(in srgb, var(--brand) 36%, var(--border)); overflow-wrap: anywhere;
-}
-.campaign-cover { position: absolute; z-index: -2; inset: 0 0 0 auto; height: 100%; width: 68%; object-fit: cover; }
-.campaign-tile::before {
-  content: ''; position: absolute; inset: 0; z-index: -1;
-  background: linear-gradient(103deg, color-mix(in srgb,var(--brand) 18%,var(--bg)), var(--bg) 39%, transparent 108%);
-}
-.campaign-tile > div { display: grid; gap: 5px; }
-.campaign-tile .row { font-size: 12px; font-weight: 650; }
-.campaign-tile .row img { width: 28px; height: 28px; background: white; padding: 2px; border-radius: 8px; object-fit: contain; }
-.campaign-tile strong { font-size: 22px; letter-spacing: -.045em; }
-.campaign-tile span { font-size: 13px; color: var(--ink-2); }
-.campaign-tile i { display: grid; place-items: center; width: 42px; height: 42px; flex: none; background: var(--ink); color: var(--bg); border-radius: 50%; }
-.campaign-tile:hover { border-color: var(--brand); filter: brightness(1.08); }
 .library-footer { display: flex; justify-content: flex-end; border-top: 1px solid var(--border); margin-top: 32px; padding-top: 16px; }
 .library-footer a { color: var(--ink-3); text-decoration: none; font-size: 13px; padding: 5px 0; }
 .library-footer a:hover { color: var(--ink); }
@@ -601,3 +590,8 @@ button { font: inherit; }
 .rival-radio strong { color: var(--accent); }
 .rival-radio span { flex: 1; }
 .rival-radio button { flex-shrink: 0; }
+
+/* /embed/<game>: the game alone inside another site's iframe. */
+.embed .topbar, .embed .match-panel, .embed .sponsor-strip { display: none; }
+.embed .match-layout { grid-template-columns: minmax(0, 1fr); min-height: 100dvh; }
+.embed .arcade-match { min-height: 100dvh; }

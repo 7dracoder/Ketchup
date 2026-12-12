@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchProfile, redeemReward, type ProfileData, type Progress, type Reward, type Rival } from '../account/api';
-import { agentHttpBase, ensureGuest, justUpgraded, signOut, startUpgrade, waitForPro, type AccountInfo } from '../account/WhopAccount';
+import { agentHttpBase, ensureGuest, justUpgraded, redeemCode, signOut, startUpgrade, waitForPro, type AccountInfo } from '../account/WhopAccount';
 import { PlayerLogin } from '../ui/PlayerLogin';
 import { TopBar } from '../ui/TopBar';
 import { GAMES } from '../lobby/catalog';
@@ -148,6 +148,32 @@ function UpgradeButton(): React.ReactElement {
       }}>{busy ? 'Opening checkout…' : 'Get Rival Pass'}</button>
       {problem ? <span className="muted" role="status">{problem}</span> : null}
     </span>
+  );
+}
+
+function CodeEntry({ onUnlocked }: { onUnlocked: () => void }): React.ReactElement {
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  return (
+    <form className="stack code-entry" onSubmit={async (event) => {
+      event.preventDefault();
+      setBusy(true);
+      const error = await redeemCode(code.trim());
+      setBusy(false);
+      setProblem(error);
+      if (!error) { setCode(''); onUnlocked(); }
+    }}>
+      <label className="creator-field">Have a code?
+        <span className="row">
+          <input value={code} onChange={(event) => setCode(event.target.value)} autoComplete="off"
+            spellCheck={false} maxLength={200} aria-describedby="code-problem" />
+          <button type="submit" className="btn" disabled={busy || !code.trim()}>{busy ? 'Checking…' : 'Apply'}</button>
+        </span>
+      </label>
+      <span id="code-problem" className="muted" role="status">{problem}</span>
+    </form>
   );
 }
 
@@ -360,13 +386,16 @@ export function ProfilePage(): React.ReactElement {
               </details>
             ))}
           </section>
-        ) : account?.can_upgrade || unlocking ? (
+        ) : account?.plan === 'free' || unlocking ? (
           <section className="card row between rival-pass">
             <div className="stack">
               <h2 className="section-title">Ketchup Rival Pass</h2>
               <p className="muted arcade-rules">Keep a rival profile for each game with Whop.</p>
             </div>
-            {unlocking ? <span role="status">Confirming with Whop…</span> : <UpgradeButton />}
+            {unlocking ? <span role="status">Confirming with Whop…</span> : <div className="stack">
+              {account?.can_upgrade ? <UpgradeButton /> : null}
+              <CodeEntry onUnlocked={() => { setToast('Rival Pass unlocked.'); void load(); }} />
+            </div>}
           </section>
         ) : null}
         {toast ? <div className="toast" role="status">{toast}</div> : null}

@@ -69,7 +69,10 @@ Set `ANTHROPIC_API_KEY` for the direct Messages API. Defaults are Claude Haiku 5
 
 ## Hosted arcade
 
-Vercel runs `api/index.py` as an ASGI function at `/api`, including `/api/ws`.
+Vercel runs `api/index.py` as an ASGI function at `/api`. Vercel functions cannot hold a
+WebSocket, so `/api/ws` is unavailable there: games play their local rival and report each
+finished round with `POST /rounds`, which keeps streaks, points, the Bilt circuit and
+sponsor bonuses. Adaptive rivals need a host with long-lived WebSockets.
 Connect a dedicated Neon Postgres database (`DATABASE_URL`) and set a stable private
 `SESSION_SECRET` in production. The entrypoint enables `KETCHUP_POSTGRES=1` and
 guest progress, and uses `/tmp` only for disposable game data. With either secret
@@ -80,7 +83,15 @@ on a public deployment. Set `APP_ORIGINS` to the allowed frontend origins. Regis
 `https://ketchup-navy.vercel.app/api/auth/whop/callback` with the respective providers.
 The two official frontends use the Vercel API; other deployments can set
 `VITE_AGENT_HTTP_URL` to that HTTPS base including `/api`.
-Live matches and watch streams are instance-local and subject to function timeouts.
+Watch streams are instance-local and subject to function timeouts. `WHOP_ENVIRONMENT`
+defaults to `sandbox` there too; set `production` only for live payments.
+
+## Publishing campaigns
+
+The sponsor desk's **Publish** panel gives each live campaign an iframe snippet (`/embed/<game>`),
+share links, and a portal build: a small HTML5 zip that runs the hosted game full screen and tags
+its plays with the portal. `vercel.json` lets only `/embed/*` be framed by other sites. Set
+`ITCHIO_API_KEY` to show the connected itch.io account; uploads use itch.io's `butler push`.
 
 ## Player accounts
 
@@ -100,6 +111,7 @@ Whop provides hosted Rival Pass checkout and optional sign-in. Rival Pass keeps 
 | `GET /auth/whop/callback` | Whop sends the player back here. The server signs them in and redirects to the game page with `#whop_session=<token>`. |
 | `POST /auth/guest` | A new guest account token. The client asks for one automatically on a first visit. |
 | `POST /billing/checkout` | Bearer token. Creates a Whop checkout for Pro with the player's id in `metadata.user_id` and returns `purchase_url`. Whop sends them back to the game with `?upgraded=1`. |
+| `POST /billing/code` | Bearer token, body `{"code"}`. When `OWNER_UNLOCK_CODE` is set and matches, unlocks Pro without paying. Wrong codes are limited to 5 per player and 30 overall per hour (429 after that). |
 | `POST /webhooks/whop` | Whop's `payment.succeeded`, verified against the raw body (Standard Webhooks, `WHOP_WEBHOOK_SECRET`). Unlocks Pro for `metadata.user_id`; repeats are ignored. Pro is kept in `data/entitlements.json`. |
 | `GET /me` | `Authorization: Bearer <token>`. Who is signed in, `plan` (`pro`, `free` or `open`), `adaptive`, and `checkout_url`. `?fresh=1` re-checks the plan right away. |
 | `ws://…/ws?session=<token>` | The game's socket with the player's token. Without one, the player is on the free plan. |
@@ -125,12 +137,15 @@ On the free plan the match runs as with `--no-adapt`: no reads, no rewrites, the
 | `APP_ORIGINS` | Comma-separated game origins. Sign-in only redirects back to these. |
 | `SESSION_SECRET` | Signs tokens. Unset: random per process, so sign-ins end on restart. |
 | `NPC_FREE_PLAN_ADAPTS` | `1` gives free and signed-out players the adaptive opponent too. |
+| `OWNER_UNLOCK_CODE` | Optional owner code for `POST /billing/code` and sponsor checkout. Server-side only; keep it long and random, and never put it in Vite or logs. |
 
 ## Progress and rewards
 
 | Address | What it is |
 | --- | --- |
 | `GET /me/progress?tz=<minutes>` | The lobby's data: account, streak, points, today's goal, milestones, recent points, rewards, and each game's rival notes (paid plan). Signed out: account and rewards only. |
+| `POST /rounds?tz=<minutes>` | Bearer token, body `{"match_id","game","round","winner","campaign"?}`. Records one finished live round when the game could not open `/ws`. Each round counts once per match; rounds 1–200. |
+| `POST /rival/line` | Bearer token, body `{"game","round","winner","player"?,"rival"?,"campaign"?}`. One short rival line from Claude (`server/claude.py`), for hosts without `/ws`. Same gate as the socket: needs `ANTHROPIC_API_KEY` and an adaptive player (Pro, or `NPC_FREE_PLAN_ADAPTS=1`); otherwise `{"line":null,"why":"off"}`. One line per player every `NPC_RIVAL_LINE_SECONDS` (6); sometimes it mentions the campaign's sponsor. |
 | `POST /rewards/redeem?tz=<minutes>` | Body `{"id": "streak_freeze" \| "bilt_reward"}`. Spends points; the Bilt reward also sends an order through `server/bilt.py`. |
 
 Progress is scored from `setup` and `round_end` on the game socket, for signed-in players only, and stored under `data/progress/`. The socket's `tz` parameter (minutes east of UTC; the client sends it) makes days the player's own.

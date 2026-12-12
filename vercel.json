@@ -6,10 +6,51 @@
   "outputDirectory": "client/dist",
   "cleanUrls": true,
   "functions": {
-    "api/index.py": { "maxDuration": 300, "includeFiles": "agents/{server/**,demo/tennis-screen/**}" }
+    "api/index.py": {
+      "maxDuration": 300,
+      "includeFiles": "agents/{server/**,demo/tennis-screen/**}"
+    }
   },
   "rewrites": [
-    { "source": "/api/:path*", "destination": "/api/index" },
-    { "source": "/3d", "destination": "/match" }
+    {
+      "source": "/api/:path*",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/embed/tennis",
+      "destination": "/match"
+    },
+    {
+      "source": "/embed/:game(signal-duel|tile-tactics|sky-stack|dash-run|neon-drift|orb-rush)",
+      "destination": "/:game"
+    },
+    {
+      "source": "/3d",
+      "destination": "/match"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/embed/(.*)",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "frame-ancestors *"
+        }
+      ]
+    },
+    {
+      "source": "/((?!embed/|api/).*)",
+      "headers": [
+        {
+          "key": "X-Frame-Options",
+          "value": "SAMEORIGIN"
+        },
+        {
+          "key": "Content-Security-Policy",
+          "value": "frame-ancestors 'self'"
+        }
+      ]
+    }
   ]
 }
