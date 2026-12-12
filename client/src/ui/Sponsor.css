@@ -33,6 +33,7 @@ header + .sponsor-strip { margin: 4px 10px; }
 .ad-marquee {
   display: flex;
   width: 100%;
+  contain: inline-size; /* its long track must never widen the game board */
   overflow: hidden;
   pointer-events: none;
   user-select: none;
