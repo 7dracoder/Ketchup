@@ -1,0 +1,109 @@
+import { marketplace } from './api';
+import { fetchAccount, getSessionToken } from './WhopAccount';
+import { GAMES, type Game } from '../lobby/catalog';
+import type { Difficulty } from '../engine/CustomGame';
+
+export interface CampaignDraft {
+  gameTitle?: string; item?: string; difficulty?: Difficulty; setting?: 'sunset' | 'midnight' | 'lagoon';
+  brand: string; description: string; audience: string; message: string; callout: string;
+  logo: string; color: string; cta: string; url: string; game: Game['id'];
+  points: number; dailyCap: number; budget: number; start: string; end: string;
+}
+export interface Campaign extends CampaignDraft {
+  slug: string; status: 'draft' | 'scheduled' | 'live' | 'paused' | 'ended';
+  plays: number; rounds: number; issued: number; clicks: number;
+}
+export type Placement = Omit<Campaign, 'plays' | 'rounds' | 'issued' | 'clicks' | 'audience' | 'budget' | 'start' | 'end'>;
+type Sponsor = { company: string; token: string };
+const key = 'ketchup.sponsor';
+const previewKey = 'ketchup.preview';
+
+export function sponsorSession(): Sponsor | null {
+  try { return JSON.parse(sessionStorage.getItem(key) || 'null'); }
+  catch { return null; }
+}
+
+export async function authenticate(mode: 'register' | 'login', email: string, password: string, company: string) {
+  const session = await marketplace<Sponsor>(`/sponsor/${mode}`, 'POST', { email, password, company });
+  sessionStorage.setItem(key, JSON.stringify(session));
+}
+
+async function sponsor<T>(path: string, method = 'GET', body?: unknown) {
+  const session = sponsorSession();
+  if (!session) throw new Error('Sign in to manage your campaigns.');
+  try {
+    return await marketplace<T>('/sponsor' + path, method, body, session.token);
+  } catch (error) {
+    if (error instanceof Error && error.name === 'Unauthorized') sessionStorage.removeItem(key);
+    throw error;
+  }
+}
+
+export async function logoutSponsor() {
+  try { await sponsor('/logout', 'POST'); }
+  finally { sessionStorage.removeItem(key); }
+}
+export const dashboard = () => sponsor<{ campaigns: Campaign[]; demo: boolean; price: number }>('/campaigns');
+export type World = Pick<CampaignDraft, 'game' | 'gameTitle' | 'setting' | 'difficulty' | 'item' | 'message' | 'callout' | 'cta'>;
+export function designGame(draft: CampaignDraft, request: string) {
+  const { brand, description, audience, game, gameTitle, item, setting, difficulty, message, callout, cta } = draft;
+  const current = JSON.stringify({ game, gameTitle, item, setting, difficulty, message, callout, cta }).slice(0, 500);
+  return sponsor<World>('/sponsor/design', 'POST', { brand, description, audience, request, current });
+}
+export const saveCampaign = (draft: CampaignDraft, slug?: string) =>
+  sponsor<Campaign>(slug ? `/campaigns/${slug}` : '/campaigns', slug ? 'PUT' : 'POST', draft);
+export const campaignAction = (slug: string, action: 'checkout' | 'pause' | 'resume') =>
+  sponsor<{ purchase_url?: string; demo?: boolean }>(`/campaigns/${slug}/${action}`, 'POST');
+export const liveCampaigns = () => marketplace<{ campaigns: Placement[] }>('/campaigns');
+export function trackClick(slug: string) {
+  void marketplace(`/campaigns/${encodeURIComponent(slug)}/click`, 'POST').catch(() => {});
+}
+
+const pathFor = (game: Game['id']) => GAMES.find(g => g.id === game)!.href;
+export const campaignUrl = (c: Placement) =>
+  `${location.origin}${pathFor(c.game)}?campaign=${encodeURIComponent(c.slug)}`;
+
+export function previewCampaign(draft: CampaignDraft) {
+  const tab = window.open('about:blank', '_blank');
+  if (!tab) throw new Error('Allow pop-ups to open the game preview.');
+  tab.opener = null;
+  tab.sessionStorage.removeItem(key);
+  tab.sessionStorage.setItem(previewKey, JSON.stringify({ ...draft, slug: '', status: 'draft' }));
+  tab.location.replace(`${pathFor(draft.game)}?preview=1`);
+}
+
+let current: Placement | null = null;
+export const activeCampaign = () => current;
+export const isPreview = () => current?.status === 'draft';
+
+// Resolve the creative before mounting the scene. Ordinary games never wait for this API.
+export async function launchGame(game: Game['id'], mount: () => void) {
+  const params = new URLSearchParams(location.search);
+  const preview = params.has('preview');
+  const slug = params.get('campaign');
+  if (preview || slug !== null) {
+    const root = document.getElementById('root')!;
+    root.textContent = 'Loading campaign…';
+    try {
+      if (params.has('custom') || (preview && slug !== null)) throw new Error();
+      const [placement] = await Promise.all([
+        preview ? JSON.parse(sessionStorage.getItem(previewKey) || 'null') as Placement
+          : marketplace<Placement>(`/campaigns/${encodeURIComponent(slug!)}`),
+        !preview && getSessionToken() ? fetchAccount(false, AbortSignal.timeout(2000)) : null,
+      ]);
+      if (placement.game !== game || placement.status !== (preview ? 'draft' : 'live')
+        || !placement.url.startsWith('https://') || (!preview && placement.slug !== slug)) throw new Error();
+      current = placement;
+      document.title = `${placement.brand} · ${GAMES.find(g => g.id === game)!.title} | Ketchup`;
+    } catch {
+      const back = document.createElement('a');
+      back.href = preview ? '/sponsor' : '/';
+      back.className = 'btn';
+      back.textContent = preview ? 'Open sponsor desk' : 'Browse games';
+      root.textContent = preview ? 'Preview unavailable. ' : 'Campaign unavailable. ';
+      root.append(back);
+      return;
+    }
+  }
+  mount();
+}

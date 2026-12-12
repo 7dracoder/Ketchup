@@ -14,16 +14,23 @@ export function zone(x: number): Zone {
   return x < -1.4 ? 'left' : x > 1.4 ? 'right' : 'middle';
 }
 
-export const TRACK_LENGTH = 242;
+export const SECTOR_LENGTH = 310;
+export const TRACK_LENGTH = SECTOR_LENGTH * 3;
 const LANES = [-4, 0, 4];
 export type RoadMarker = { distance: number; barrier: number; boost: number };
 
 export function roadMarkers(round: number): RoadMarker[] {
-  return Array.from({ length: 11 }, (_, index) => ({
-    distance: 26 + index * 19,
-    barrier: LANES[(index * 2 + Math.floor(index / 4) + round) % 3],
-    boost: LANES[(index * 2 + Math.floor(index / 4) + round + 1) % 3],
-  }));
+  return Array.from({ length: 3 }, (_, sector) => {
+    const count = [8, 9, 10][sector];
+    return Array.from({ length: count }, (_, index) => {
+      const lane = (index * 2 + Math.floor(index / 3) + sector + round) % 3;
+      return {
+        distance: sector * SECTOR_LENGTH + 32 + index * (SECTOR_LENGTH - 60) / (count - 1),
+        barrier: LANES[lane],
+        boost: LANES[(lane + 1 + (index + sector) % 2) % 3],
+      };
+    });
+  }).flat();
 }
 
 export class DriftHeat {
@@ -34,6 +41,7 @@ export class DriftHeat {
   rivalDistance = 0;
   rivalX = 4;
   speed = 22;
+  lateralSpeed = 0;
   seconds = 0;
   boosts = 0;
   hits = 0;
@@ -52,15 +60,16 @@ export class DriftHeat {
     this.seconds += dt;
     if (this.seconds > this.effectUntil) this.effect = null;
     const steer = Number(input.right) - Number(input.left);
-    this.x = clamp(this.x + steer * 10 * dt, -5.3, 5.3);
+    this.lateralSpeed += (steer * 12 - this.lateralSpeed) * (1 - Math.exp(-dt * 9));
+    this.x = clamp(this.x + this.lateralSpeed * dt, -5.3, 5.3);
     const target = input.down ? 13 : this.effect === 'boost' ? 45 : 31;
     this.speed += (target - this.speed) * Math.min(1, dt * 2);
     const speedBeforeLine = this.speed;
     const playerBeforeLine = this.distance;
     const rivalBeforeLine = this.rivalDistance;
     const stretch = this.rivalDistance / TRACK_LENGTH;
-    const pace = this.pace === 'fast_start' ? (stretch < .45 ? 32 : 25)
-      : this.pace === 'late_charge' ? (stretch < .55 ? 25 : 34) : 29;
+    const pace = this.pace === 'fast_start' ? (stretch < .45 ? 39 : 33)
+      : this.pace === 'late_charge' ? (stretch < .55 ? 32.5 : 40) : 35.7;
     const rivalSpeed = pace * this.rivalFactor;
     this.distance += this.speed * dt;
     this.rivalDistance += rivalSpeed * dt;

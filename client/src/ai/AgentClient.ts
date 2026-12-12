@@ -32,6 +32,7 @@ import { agentSocketUrl, withSession } from '../account/WhopAccount';
 export type AgentConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'mock';
 
 export interface AgentClientCallbacks {
+  onReward?: (points: number) => void;
   onStatus?: (status: AgentConnectionStatus) => void;
   onReady?: (msg: AgentReadyMessage) => void;
   onPlayerRead?: (msg: AgentPlayerReadMessage) => void;
@@ -383,6 +384,8 @@ export class AgentClient {
           this.readyReceived = true;
           this.callbacks.onReady?.(parsed);
           onFirstReady?.(parsed);
+        } else if (parsed.type === 'campaign_reward') {
+          this.callbacks.onReward?.(parsed.points);
         } else if (parsed.type === 'player_read') {
           this.callbacks.onPlayerRead?.(parsed);
         } else if (parsed.type === 'strategy_update') {

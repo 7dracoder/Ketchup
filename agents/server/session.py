@@ -26,6 +26,7 @@ from . import config, measures
 from .contract import check_behaviour, check_message, npc_ids, option_names
 from .hub import Hub
 from .progress import ProgressStore
+from .sponsors import Sponsors
 from .profiles import ProfileStore
 from .interfaces import (
     Adapter, Behaviour, Design, Designer, MatchState, Message, PracticeRefused, ValueSpec, Watcher, trace_message,
@@ -241,6 +242,8 @@ class Session:
         self.remember_player = True
         self.profiles = ProfileStore(settings.profiles_dir)
         self.progress = ProgressStore(settings.progress_dir)
+        self.sponsors: Sponsors | None = None
+        self.campaign: str | None = None
         self.tz = 0                              # the player's UTC offset in minutes, for their calendar day
         self._progress_started = False           # this match has been counted toward today's streak
         self._rounds_counted: set[Any] = set()   # round numbers already scored
@@ -376,8 +379,14 @@ class Session:
             self.progress.match_started(key[0], key[1], self.tz)
         except Exception as problem:
             self.trace(trace_message("server", "error", f"Could not record the match: {type(problem).__name__}"))
+        if self.sponsors and self.campaign:
+            try:
+                self.campaign = self.sponsors.play(self.campaign, key[1])
+            except Exception as problem:
+                self.campaign = None
+                self.trace(trace_message("server", "error", f"Could not record sponsored play: {type(problem).__name__}"))
 
-    def _progress_round(self, message: Message) -> None:
+    def _progress_round(self, message: Message) -> int | None:
         key = self._progress_key()
         number = message.get("round")
         if not isinstance(number, (int, float)) or isinstance(number, bool):
@@ -385,9 +394,19 @@ class Session:
         if key is None or number in self._rounds_counted:
             return
         self._rounds_counted.add(number)
+        bonus = None
+        if (self.sponsors and self.campaign and isinstance(number, int) and number >= 1
+                and number <= self.match.setup.get("plan", {}).get("rounds", number)
+                and not check_message(self.match.setup, message)):
+            try:
+                bonus = self.sponsors.play(self.campaign, key[1], key[0])
+            except Exception as problem:
+                self.trace(trace_message("server", "error", f"Could not record sponsor bonus: {type(problem).__name__}"))
         try:
             self.progress.round_ended(key[0], key[1], won=message.get("winner") == "player",
-                                      after_adapting=self.real_updates > 0, tz=self.tz)
+                                      after_adapting=self.real_updates > 0, tz=self.tz, bonus=bonus)
+            if bonus:
+                return bonus[0]
         except Exception as problem:
             self.trace(trace_message("server", "error", f"Could not record the round: {type(problem).__name__}"))
 
@@ -703,7 +722,10 @@ class Session:
                     # The player is in a rally, so the pictures move the read between their own events.
                     self._want_read()
         elif kind == "round_end":
-            self._on_round_end(message)
+            points = self._on_round_end(message)
+            if points:
+                await self.send({"type": "campaign_reward", "match_id": self.match_id,
+                                 "round": message["round"], "points": points})
 
     def _tick_play(self) -> None:
         """Move the play clock. Time between two events counts as play unless the gap is a pause."""
@@ -795,11 +817,11 @@ class Session:
             self._want_read()
             self._maybe_adapt()
 
-    def _on_round_end(self, message: Message) -> None:
+    def _on_round_end(self, message: Message) -> int | None:
         match = self.match
         assert match is not None
         self.save_profile()
-        self._progress_round(message)
+        points = self._progress_round(message)
         number = message.get("round")
         if not isinstance(number, (int, float)) or isinstance(number, bool):
             return
@@ -831,6 +853,7 @@ class Session:
             if not (self._needs_later_round() and number <= self._round_at_real):
                 self._events_at_real = None
         self._maybe_adapt()
+        return points
 
     def _on_game_error(self, message: Message) -> None:
         """The game could not do something we asked. A practice run that is

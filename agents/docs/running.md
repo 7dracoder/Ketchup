@@ -2,6 +2,46 @@
 
 Every command here is run from inside `agents/`.
 
+## Sponsor marketplace
+
+For local play without models or checkout calls, leave external service credentials unset and run:
+
+```bash
+SPONSOR_DEMO=1 NPC_GUEST_PROGRESS=1 ./.venv/bin/python -m server --no-adapt
+```
+
+Demo is off by default. Only `SPONSOR_DEMO=1` simulates sponsor payment, with a loopback
+peer, local Host and local browser Origin. Do not expose this mode via a reverse proxy.
+Its accounts and campaigns use `data/sponsors-demo.db`, separate from `data/sponsors.db`.
+Player points still use normal progress files. Set a stable `SESSION_SECRET` to keep guest
+identities across restarts. Sponsor tokens last 24 hours independently of player sign-in.
+
+With demo off, `SPONSOR_PRICE` sets the one-time USD price (default `49.00`).
+Use Whop sandbox first (`WHOP_ENVIRONMENT=sandbox`); configure `WHOP_API_KEY`,
+`WHOP_COMPANY_ID`, `WHOP_WEBHOOK_SECRET`, and the first `APP_ORIGINS` entry as the
+HTTPS frontend origin. Subscribe `/webhooks/whop` to `payment.succeeded`. The hosted
+checkout returns to `/sponsor`; a redirect never publishes a campaign. Only a signed
+payment with the matching checkout reference, USD amount and payment ID publishes it.
+Do not change price with pending payments. The Rival Pass variant is not used.
+
+Admin approval is local, before checkout. An operator with database access must review
+the exact draft (including brand rights, copy, CTA destination and budget). From `agents/`,
+run `sqlite3 data/sponsors.db` and use the following, substituting the slug. Review before
+the update; use `ROLLBACK;` instead of updating if rejected. Keep this transaction short.
+
+```sql
+BEGIN IMMEDIATE;
+SELECT owner,draft FROM campaigns WHERE slug='REPLACE_WITH_SLUG';
+UPDATE campaigns SET approved=1 WHERE slug='REPLACE_WITH_SLUG' AND payment IS NULL AND checkout IS NULL;
+COMMIT;
+```
+
+Editing clears approval. A started checkout freezes the draft and returns the same link
+on retry. Reconcile any interrupted checkout with Whop before clearing an unpaid reference.
+This is a local single-server integration: campaign caps are transactional in SQLite,
+but the player's JSON progress write is separate. Round reports are client supplied;
+caps are per player identity, not proof of unique humans. Do not use for cash payouts.
+
 ## Start it
 
 ```bash
@@ -33,6 +73,8 @@ Whop provides hosted Rival Pass checkout and optional sign-in. Rival Pass keeps 
 
 | Address | What it is |
 | --- | --- |
+| `POST /auth/google/login` | Starts Google login with PKCE for a player. Uses the same guest transfer and browser state checks as Whop. |
+| `GET /auth/google/callback` | Exchanges the code server-side and returns the player to their profile. Google and Whop identities are separate. |
 | `POST /auth/whop/login` | Starts Sign in with Whop (OAuth 2.1 + PKCE) from the player page. The form can carry a guest session to preserve guest progress. A browser cookie binds the callback to the sign-in attempt. |
 | `GET /auth/whop/callback` | Whop sends the player back here. The server signs them in and redirects to the game page with `#whop_session=<token>`. |
 | `POST /auth/guest` | A new guest account token. The client asks for one automatically on a first visit. |
@@ -51,6 +93,8 @@ On the free plan the match runs as with `--no-adapt`: no reads, no rewrites, the
 | `WHOP_COMPANY_ID` | The `biz_…` id that owns the Pro plan. With `WHOP_API_KEY` it turns checkout on. |
 | `WHOP_WEBHOOK_SECRET` | The `ws_…` secret of the `payment.succeeded` webhook. |
 | `PRO_PRICE`, `PRO_TITLE` | The one-time Pro price (USD) and its name at checkout. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Create a Web application in Google Cloud → Google Auth Platform → Clients. Put both values in the server's `.env`, never in Vite, then restart the server. Add test users if the consent screen is in testing. |
+| `GOOGLE_REDIRECT_URI` | Register `http://localhost:8000/auth/google/callback` for local development. Use the exact HTTPS backend callback URL in production. Set `APP_ORIGINS` to the frontend origin. |
 | `WHOP_CLIENT_ID` | The Whop OAuth app id (`app_…`). Turns Sign in with Whop on. |
 | `WHOP_CLIENT_SECRET` | Optional. Sent on the token exchange when set. |
 | `WHOP_API_KEY` | Account API key: creates checkouts, and checks product ownership when `WHOP_PRODUCT_ID` is set. |

@@ -149,6 +149,7 @@ export type GameToAgentMessage =
   | AgentErrorMessage;
 
 export type AgentToGameMessage =
+  | { type: 'campaign_reward'; match_id: string; round: number; points: number }
   | AgentReadyMessage
   | AgentPlayerReadMessage
   | AgentStrategyUpdateMessage

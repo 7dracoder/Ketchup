@@ -29,7 +29,7 @@ def load_env_file(path: Path) -> None:
         key, _, value = line.partition("=")
         key = key.strip()
         value = value.strip().strip("\"'")
-        if key.startswith(("NPC_", "WHOP_", "PRO_", "BILT_")) or key in {
+        if key.startswith(("NPC_", "WHOP_", "PRO_", "BILT_", "SPONSOR_", "GOOGLE_")) or key in {
             "ANTHROPIC_API_KEY", "APP_ORIGINS", "SESSION_SECRET"
         }:
             os.environ.setdefault(key, value)

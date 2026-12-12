@@ -2,10 +2,12 @@
 import React from 'react';
 import { PlayerNav } from './PlayerNav';
 
-export type Section = 'home' | 'tennis' | 'signal-duel' | 'tile-tactics' | 'neon-drift' | 'orb-rush' | 'profile' | 'create';
+export type Section = 'home' | 'sky-stack' | 'dash-run' | 'tennis' | 'signal-duel' | 'tile-tactics' | 'neon-drift' | 'orb-rush' | 'profile' | 'create';
 
 const LINKS: { id: Section; href: string; label: string }[] = [
   { id: 'neon-drift', href: '/neon-drift', label: 'Neon Drift' },
+  { id: 'sky-stack', href: '/sky-stack', label: 'Sky Stack' },
+  { id: 'dash-run', href: '/dash-run', label: 'Dash Run' },
   { id: 'orb-rush', href: '/orb-rush', label: 'Orb Rush' },
   { id: 'tennis', href: '/match', label: 'Tennis' },
   { id: 'signal-duel', href: '/signal-duel', label: 'Signal Duel' },

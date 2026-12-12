@@ -1,10 +1,11 @@
-import { useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { campaignUrl, liveCampaigns, type Placement } from '../account/campaigns';
 import { PlayerNav } from '../ui/PlayerNav';
 import { BrandMark } from '../ui/TopBar';
 import { customGameLink, savedGames, type CustomGame } from '../engine/CustomGame';
-import { CATEGORIES, GAMES, type Category, type Game } from './catalog';
+import { CATEGORIES, GAMES, gameCover, type Category, type Game } from './catalog';
 
-type IconName = 'grid' | 'cube' | 'flag' | 'ball' | 'bolt' | 'signal' | 'tiles' | 'reward' | 'search' | 'left' | 'right' | 'play';
+type IconName = 'grid' | 'cube' | 'flag' | 'ball' | 'bolt' | 'signal' | 'tiles' | 'search' | 'play';
 const paths: Record<IconName, string> = {
   grid: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   cube: 'm12 3 9 5v8l-9 5-9-5V8z M3 8l9 5 9-5 M12 13v8',
@@ -13,10 +14,7 @@ const paths: Record<IconName, string> = {
   bolt: 'm13 2-9 12h7l-1 8 10-12h-7z',
   signal: 'M3 17v4m6-8v8m6-13v13m6-18v18',
   tiles: 'M9 3 7 21 M17 3l-2 18 M3 9h18 M3 15h18',
-  reward: 'M4 10h16v11H4z M3 7h18v4H3z M12 7v14m0-14C6 7 6 2 9 2c2 0 3 5 3 5Zm0 0c6 0 6-5 3-5-2 0-3 5-3 5Z',
   search: 'M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0Z M14.5 14.5 21 21',
-  left: 'm15 5-7 7 7 7',
-  right: 'm9 5 7 7-7 7',
   play: 'm8 5 12 7-12 7z',
 };
 const categoryIcons: IconName[] = ['grid', 'cube', 'flag', 'ball', 'bolt', 'signal', 'tiles'];
@@ -30,10 +28,9 @@ function GameTile({ game, custom }: { game: Game; custom?: CustomGame }) {
   const href = custom ? customGameLink(custom) : game.href;
   return (
     <a className="cover-tile" href={href} aria-label={`Play ${title}`} style={{ '--tile-accent': `var(--cover-${game.id})` } as React.CSSProperties}>
-      <img src={`/art/${game.id}.webp`} width="764" height="338" alt="" draggable={false} />
-      <span className="tile-format">{custom ? `Custom · ${game.dimension}` : game.dimension}</span>
+      <img src={gameCover(game.id)} width="764" height="338" alt="" draggable={false} />
       <span className="tile-info">
-        <span><span className="tile-title">{title}</span><span className="tile-category">{game.category}</span></span>
+        <span><span className="tile-title">{title}</span><span className="tile-category">{custom && 'Custom · '}{game.category} · {game.dimension}</span></span>
         <span className="tile-play"><Icon name="play" /></span>
       </span>
     </a>
@@ -44,7 +41,19 @@ export function GameLibrary() {
   const [category, setCategory] = useState<Category>('All games');
   const [search, setSearch] = useState('');
   const [creations] = useState(savedGames);
-  const shelf = useRef<HTMLDivElement>(null);
+  const [campaigns, setCampaigns] = useState<Placement[]>([]);
+  useEffect(() => {
+    let active = true;
+    const refresh = () => {
+      void liveCampaigns().then(result => {
+        if (active) setCampaigns(result.campaigns);
+      }).catch(() => { if (active) setCampaigns([]); });
+    };
+    refresh();
+    window.addEventListener('focus', refresh);
+    return () => { active = false; window.removeEventListener('focus', refresh); };
+  }, []);
+  const [spotlight, setSpotlight] = useState<Game>(GAMES[0]);
   const query = search.trim().toLowerCase();
   const filtered = GAMES.filter((game) => (
     (category === 'All games' || game.category === category || game.dimension === category)
@@ -56,11 +65,16 @@ export function GameLibrary() {
     return `${custom.title} ${game.category} ${game.dimension}`.toLowerCase().includes(query) ? [{ game, custom }] : [];
   });
   const gameCount = filtered.length + filteredCreations.length;
-  const spotlight = GAMES[0];
+  const sponsored = campaigns.flatMap(c => {
+    const game = GAMES.find(g => g.id === c.game);
+    if (!game || (category !== 'All games' && category !== game.category && category !== game.dimension)) return [];
+    return `${c.brand} ${game.title} ${game.category} ${game.dimension}`.toLowerCase().includes(query) ? [{ c, game }] : [];
+  });
   const showFeatured = category === 'All games' && !query;
   const choose = (next: Category) => {
     setCategory(next);
     setSearch('');
+    window.scrollTo({ top: 0 });
   };
 
   return (
@@ -72,47 +86,54 @@ export function GameLibrary() {
           <input type="search" placeholder="Find a game or genre" aria-label="Find a game or genre" value={search}
             onChange={(event) => { setSearch(event.target.value); setCategory('All games'); }} />
         </label>
-        <PlayerNav />
+        <div className="library-actions"><PlayerNav lobby /></div>
       </header>
       <aside className="library-rail" aria-label="Arcade categories">
         <nav>
           {CATEGORIES.map((name, index) => (
             <button type="button" key={name} className="rail-action" aria-label={name}
-              aria-pressed={category === name && !query} title={name} onClick={() => choose(name)}>
-              <Icon name={categoryIcons[index]} />
+              aria-pressed={category === name && !query} onClick={() => choose(name)}>
+              <Icon name={categoryIcons[index]} /><span>{name}</span>
             </button>
           ))}
-          <a href="/profile#rewards" className="rail-action rail-rewards" aria-label="Rewards" title="Rewards"><Icon name="reward" /></a>
         </nav>
       </aside>
       <main className="library-main">
         {showFeatured ? (
-          <>
-            <section className="arcade-hero" aria-label="Featured game">
-              <img src="/art/neon-drift.webp" alt="" fetchPriority="high" />
-              <div className="hero-copy">
-                <span className="hero-label"><span /> FEATURED <span className="hero-label-divider" /> 3D RACING</span>
-                <h1>NEON<br /><em>DRIFT</em></h1>
+            <section className="arcade-hero" aria-label="Featured game" style={{ '--feature': `var(--cover-${spotlight.id})` } as React.CSSProperties}>
+              <img key={spotlight.id} src={gameCover(spotlight.id)} alt="" fetchPriority="high" />
+              <div className="hero-copy" key={spotlight.title}>
+                <span className="hero-label">Featured <span className="hero-label-divider" /> {spotlight.dimension} {spotlight.category}</span>
+                <h1>{spotlight.title}</h1>
                 <p>{spotlight.blurb}</p>
                 <a href={spotlight.href} className="hero-play"><Icon name="play" /> Play now</a>
               </div>
-            </section>
-            <section className="featured-shelf" aria-labelledby="featured-title">
-              <div className="library-heading">
-                <h2 id="featured-title">Featured games</h2>
-                <div className="shelf-controls">
-                  <button type="button" aria-label="Previous featured games" onClick={() => shelf.current?.scrollBy({ left: -280, behavior: 'auto' })}><Icon name="left" /></button>
-                  <button type="button" aria-label="Next featured games" onClick={() => shelf.current?.scrollBy({ left: 280, behavior: 'auto' })}><Icon name="right" /></button>
-                </div>
-              </div>
-              <div className="shelf-scroll" ref={shelf}>
-                {GAMES.map((game) => <GameTile key={game.id} game={game} />)}
+              <div className="feature-picker" role="group" aria-label="Choose featured game">
+                {GAMES.map(game => <button key={game.id} aria-label={`Feature ${game.title}`} aria-pressed={spotlight === game}
+                  title={game.title} onClick={() => setSpotlight(game)}>
+                  <img src={gameCover(game.id)} alt="" />
+                </button>)}
               </div>
             </section>
-          </>
         ) : null}
+        {sponsored.length > 0 && <section className="catalog-section" aria-label="Sponsored games">
+          <div className="library-heading"><h2>Play & earn</h2><span>Sponsored games</span></div>
+          <div className="sponsored-grid">
+            {sponsored.map(({ c, game }) => (
+              <a className="campaign-tile" key={c.slug} href={campaignUrl(c)} style={{ '--brand': c.color } as React.CSSProperties}>
+                <img className="campaign-cover" src={gameCover(game.id)} alt="" />
+                <div>
+                  <div className="row">{c.logo && <img src={c.logo} alt="" />}Sponsored by {c.brand}</div>
+                  <strong>{c.gameTitle || game.title}</strong>
+                  <span>Up to +{c.points} Ketchup pts / round</span>
+                </div>
+                <i><Icon name="play" /></i>
+              </a>
+            ))}
+          </div>
+        </section>}
         <section className="catalog-section" aria-labelledby="catalog-title">
-          <div className="library-heading"><h2 id="catalog-title">{query ? 'Search results' : 'Browse games'}</h2><span>{gameCount} {gameCount === 1 ? 'game' : 'games'}</span></div>
+          <div className="library-heading"><h2 id="catalog-title">{query ? 'Search results' : category}</h2><span>{gameCount} {gameCount === 1 ? 'game' : 'games'}</span></div>
           <div className="category-filters" aria-label="Filter games">
             {CATEGORIES.map((name) => <button type="button" key={name} aria-pressed={category === name} onClick={() => setCategory(name)}>{name}</button>)}
           </div>
@@ -120,8 +141,11 @@ export function GameLibrary() {
             {filtered.map((game) => <GameTile key={game.id} game={game} />)}
             {filteredCreations.map(({ game, custom }) => <GameTile key={custom.title} game={game} custom={custom} />)}
           </div>
-            : <p className="empty-library">No games found. Try another name or genre.</p>}
+            : !sponsored.length && <p className="empty-library">No games found. Try another name or genre.</p>}
         </section>
+        <footer className="library-footer">
+          <a href="/sponsor">Sponsor a game <span aria-hidden>↗</span></a>
+        </footer>
       </main>
     </div>
   );

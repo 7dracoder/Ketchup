@@ -1,4 +1,4 @@
-// Sign in with Whop, from the game's side.
+// Player sign-in with Google or Whop.
 //
 // The agent server runs the OAuth flow. It sends the browser back here with
 // `#whop_session=<token>` in the URL fragment; this module keeps that token in
@@ -15,6 +15,7 @@ export interface WhopUser {
 }
 
 export interface AccountInfo {
+  providers?: Record<'google' | 'whop', boolean>;
   signed_in: boolean;
   /** a guest account made automatically; can buy Pro and sign in later */
   guest: boolean;
@@ -42,6 +43,7 @@ function env(): Record<string, string | undefined> {
 
 /** Use the configured server, or a local server during development. */
 export function agentSocketUrl(): string | null {
+  if (hasWindow && new URLSearchParams(window.location.search).has('preview')) return null;
   const e = env();
   if (e.VITE_AGENT_WS_URL) return e.VITE_AGENT_WS_URL;
   if (e.VITE_AGENT_HTTP_URL) return e.VITE_AGENT_HTTP_URL.replace(/^http(s?):/, 'ws$1:').replace(/\/+$/, '') + '/ws';
@@ -108,16 +110,19 @@ export function tzOffset(): number {
 export function withSession(wsUrl: string): string {
   const token = getSessionToken();
   const params = [`tz=${tzOffset()}`];
+  const query = hasWindow ? new URLSearchParams(window.location.search) : null;
+  const campaign = query?.get('campaign');
+  if (campaign && !query?.has('preview') && !query?.has('custom')) params.push(`campaign=${encodeURIComponent(campaign)}`);
   if (token) params.push(`session=${encodeURIComponent(token)}`);
   return `${wsUrl}${wsUrl.includes('?') ? '&' : '?'}${params.join('&')}`;
 }
 
-export function signIn(): void {
+export function signIn(provider: 'whop' | 'google'): void {
   const base = agentHttpBase();
   if (!hasWindow || !base) return;
   const form = document.createElement('form');
   form.method = 'POST';
-  form.action = `${base}/auth/whop/login`;
+  form.action = `${base}/auth/${provider}/login`;
   for (const [name, value] of Object.entries({
     return_to: `${window.location.origin}/profile`,
     guest: getSessionToken() ?? '',
@@ -213,17 +218,21 @@ export function signOut(): void {
 }
 
 /** Who is signed in and on which plan. Null when the agent server can't be reached. */
-export async function fetchAccount(fresh = false): Promise<AccountInfo | null> {
+export async function fetchAccount(fresh = false, signal?: AbortSignal): Promise<AccountInfo | null> {
   const base = agentHttpBase();
   if (!hasWindow || !base) return null;
   const token = getSessionToken();
   try {
     const res = await fetch(`${base}/me${fresh ? '?fresh=1' : ''}`, {
+      signal,
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (!res.ok) return null;
     const info = (await res.json()) as AccountInfo;
-    if (token && !info.signed_in) write(null); // expired or from an old server secret
+    if (token && token === getSessionToken() && !info.signed_in) {
+      memoryToken = null;
+      write(null); // expired or from an old server secret
+    }
     return info;
   } catch {
     return null;

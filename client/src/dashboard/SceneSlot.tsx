@@ -1,5 +1,5 @@
 // Mounts the scene's 3D `CourtScene` (`client/src/scene/CourtScene.tsx` — stadium and rigged athletes)
-// inside a clean architectural viewport bezel. Nothing ever sits over the court surface.
+// at the full size of the center playfield.
 
 import React, { Component, useEffect, useRef } from 'react';
 import type { MatchRenderState, RecordedShot } from '@shared/contracts';
@@ -75,11 +75,8 @@ export const SceneSlot: React.FC<CourtSceneProps & { containerRef?: React.RefObj
         width: '100%',
         height: '100%',
         position: 'relative',
-        borderRadius: 10,
         overflow: 'hidden',
         background: '#0d1829',
-        border: '1px solid rgba(20, 20, 19, 0.14)',
-        boxShadow: '0 1px 3px rgba(0, 0, 0, 0.06)',
       }}
     >
       <SceneErrorBoundary fallback={<FallbackBroadcastCourt {...props} />}>

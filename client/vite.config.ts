@@ -17,8 +17,10 @@ function hardwareAndMultiPagePlugin(): Plugin {
         if (req.url) {
           const cleanPath = req.url.split('?')[0];
           const pages: Record<string, string> = {
-            match: 'match', '3d': 'match', hardware: 'hardware',
+            match: 'match', '3d': 'match', hardware: 'hardware', sponsor: 'sponsor',
             'signal-duel': 'signal-duel', 'tile-tactics': 'tile-tactics',
+            'sky-stack': 'sky-stack',
+            'dash-run': 'dash-run',
             'neon-drift': 'neon-drift', 'orb-rush': 'orb-rush', profile: 'profile', create: 'create',
           };
           const page = pages[cleanPath.replace(/^\/|\/$/g, '')];
@@ -74,11 +76,14 @@ export default defineConfig({
       input: {
         main: path.resolve(__dirname, 'index.html'),
         profile: path.resolve(__dirname, 'profile.html'),
+        sponsor: path.resolve(__dirname, 'sponsor.html'),
         create: path.resolve(__dirname, 'create.html'),
         match: path.resolve(__dirname, 'match.html'),
         hardware: path.resolve(__dirname, 'hardware.html'),
         signalDuel: path.resolve(__dirname, 'signal-duel.html'),
         tileTactics: path.resolve(__dirname, 'tile-tactics.html'),
+        'sky-stack': path.resolve(__dirname, 'sky-stack.html'),
+        'dash-run': path.resolve(__dirname, 'dash-run.html'),
         neonDrift: path.resolve(__dirname, 'neon-drift.html'),
         orbRush: path.resolve(__dirname, 'orb-rush.html'),
       },

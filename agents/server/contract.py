@@ -732,11 +732,20 @@ def _check_trace(setup: Message, message: Message) -> list[Problem]:
     return problems
 
 
+def _check_campaign_reward(setup: Message, message: Message) -> list[Problem]:
+    for key in ("round", "points"):
+        value = message.get(key)
+        if type(value) is not int or value < 1 or (key == "points" and value > 10):
+            return [_problem(f"Invalid reward {key}.", f"campaign_reward.{key}", value)]
+    return []
+
+
 _CHECKS: dict[str, Callable[[Message, Message], list[Problem]]] = {
     "ready": _check_ready,
     "event": _check_event,
     "frames": _check_frames,
     "round_end": _check_round_end,
+    "campaign_reward": _check_campaign_reward,
     "player_read": _check_player_read,
     "strategy_update": _check_strategy_update,
     "practice_run": _check_practice_run,

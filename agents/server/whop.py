@@ -48,6 +48,8 @@ ENVIRONMENT = os.environ.get("WHOP_ENVIRONMENT", "sandbox").strip().lower()
 API_BASE = os.environ.get(
     "WHOP_API_BASE", "https://api.whop.com" if ENVIRONMENT == "production" else "https://sandbox-api.whop.com"
 ).rstrip("/")
+from . import google
+
 CLIENT_ID = os.environ.get("WHOP_CLIENT_ID", "")
 CLIENT_SECRET = os.environ.get("WHOP_CLIENT_SECRET", "")
 API_KEY = os.environ.get("WHOP_API_KEY", "")
@@ -76,7 +78,7 @@ def accounts_on() -> bool:
     """Are there accounts at all: Whop sign-in, or a paid plan sold by checkout?
     With neither, the server behaves as before: no accounts, everyone adapts."""
     from . import billing
-    return GUEST_PROGRESS or enabled() or billing.enabled()
+    return GUEST_PROGRESS or enabled() or google.enabled() or billing.enabled()
 
 
 def guest_token() -> str:
@@ -157,7 +159,8 @@ class Account:
             "adaptive": self.adaptive,
             "can_upgrade": self.plan == "free" and (billing.checkout_ready() or bool(CHECKOUT_URL and PRODUCT_ID and enabled())),
             "checkout_url": CHECKOUT_URL or None,
-            "can_sign_in": enabled(),
+            "can_sign_in": enabled() or google.enabled(),
+            "providers": {"google": google.enabled(), "whop": enabled()},
             "whop": accounts_on(),
         }
 
@@ -237,14 +240,14 @@ def safe_return_to(url: str | None) -> str:
     return url if origin in APP_ORIGINS else default
 
 
-def authorize_url(return_to: str | None, guest: str | None = None) -> str:
+def authorize_url(return_to: str | None, guest: str | None = None, *, provider="whop") -> str:
     now = time.time()
     for state in [s for s, p in _pending.items() if now - p["at"] > PENDING_SECONDS]:
         _pending.pop(state, None)
     verifier = secrets.token_urlsafe(64)
     state, nonce = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
     guest_user = read_token(guest) if guest else None
-    _pending[state] = {"verifier": verifier, "nonce": nonce, "return_to": safe_return_to(return_to), "at": now,
+    _pending[state] = {"provider": provider, "verifier": verifier, "nonce": nonce, "return_to": safe_return_to(return_to), "at": now,
                        "guest_id": (guest_user or {}).get("id") if str((guest_user or {}).get("id", "")).startswith("guest_") else None}
     challenge = _b64(hashlib.sha256(verifier.encode("ascii")).digest())
     params = {
@@ -257,6 +260,8 @@ def authorize_url(return_to: str | None, guest: str | None = None) -> str:
         "code_challenge": challenge,
         "code_challenge_method": "S256",
     }
+    if provider == "google":
+        return google.authorize_url(params)
     return f"{API_BASE}/oauth/authorize?{urlencode(params)}"
 
 
@@ -264,11 +269,20 @@ class SignInError(RuntimeError):
     pass
 
 
-async def finish_sign_in(code: str, state: str, *, client: httpx.AsyncClient | None = None) -> tuple[str, str, str | None, str]:
+async def finish_sign_in(code: str, state: str, *, client: httpx.AsyncClient | None = None,
+                         provider="whop") -> tuple[str, str, str | None, str]:
     """Trade the code for the user. Returns (our session token, where to send them, the guest id it replaces, user id)."""
     pending = _pending.pop(state, None)
-    if pending is None or time.time() - pending["at"] > PENDING_SECONDS:
+    if pending is None or pending["provider"] != provider or time.time() - pending["at"] > PENDING_SECONDS:
         raise SignInError("The sign-in link expired or was already used. Try again.")
+    if provider == "google":
+        if client is None:
+            async with httpx.AsyncClient(timeout=15) as connection:
+                profile = await google.profile(connection, code, pending["verifier"])
+        else:
+            profile = await google.profile(client, code, pending["verifier"])
+        user = {"id": profile["sub"], "name": profile["name"], "picture": profile["picture"]}
+        return make_token(user), pending["return_to"], pending.get("guest_id"), user["id"]
     body = {
         "grant_type": "authorization_code",
         "code": code,

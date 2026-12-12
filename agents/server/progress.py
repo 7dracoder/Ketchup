@@ -160,7 +160,8 @@ class ProgressStore:
             self._check_goal(data, today, day)
             self._write(user_id, data)
 
-    def round_ended(self, user_id: str, game: str, won: bool, after_adapting: bool, tz: int = 0) -> None:
+    def round_ended(self, user_id: str, game: str, won: bool, after_adapting: bool, tz: int = 0,
+                    bonus: tuple[int, str] | None = None) -> None:
         with _lock:
             data, day = self.load(user_id), local_day(tz)
             today = self._today(data, day)
@@ -186,6 +187,8 @@ class ProgressStore:
                 if len(completed) == len(CIRCUIT_GAMES):
                     self._earn(data, CIRCUIT_BONUS, "Completed the Bilt Arcade Circuit", day)
             self._check_goal(data, today, day)
+            if bonus:
+                self._earn(data, bonus[0], f"Sponsored by {bonus[1]}", day)
             self._write(user_id, data)
 
     def spend(self, user_id: str, points: int, why: str, record: dict[str, Any], tz: int = 0,

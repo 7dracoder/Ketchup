@@ -3,6 +3,8 @@ import { GAMES, type Game } from '../lobby/catalog';
 
 const keywords: Record<Game['id'], readonly string[]> = {
   'neon-drift': ['race', 'racing', 'kart', 'karts', 'car', 'cars', 'drive', 'driving', 'drift', 'track', 'boost', 'speed'],
+  'sky-stack': ['stack', 'stacking', 'tower', 'build', 'building', 'skyscraper', 'apartment'],
+  'dash-run': ['runner', 'running', 'dash', 'jump', 'jumping', 'hurdles', 'sprint'],
   tennis: ['tennis', 'racket', 'racquet', 'rally', 'serve', 'sports', 'forehand', 'backhand'],
   'orb-rush': ['orb', 'orbs', 'crystal', 'crystals', 'collect', 'collecting', 'pickup', 'hover', 'hovercraft', 'action'],
   'signal-duel': ['signal', 'signals', 'duel', 'rock paper scissors', 'bluff', 'guess', 'pattern', 'mind game', 'mind games'],

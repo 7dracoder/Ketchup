@@ -3,6 +3,7 @@ import { Canvas } from '@react-three/fiber';
 import { Sky } from '@react-three/drei';
 import * as THREE from 'three';
 import type { MatchRenderState, RecordedShot } from '@shared/contracts';
+import { MaterialReflections } from './MaterialReflections';
 import { CourtStadium } from './CourtStadium';
 import { TennisAvatar } from './TennisAvatar';
 import { TennisBallAndTrajectories } from './TennisBallAndTrajectories';
@@ -81,6 +82,7 @@ export const CourtScene: React.FC<CourtSceneProps> = ({
         {/* Soft Rim / Back Fill Light so near player's back and far player's front stay well lit */}
         <directionalLight position={[-10, 14, -18]} intensity={0.85} color="#e0f2fe" />
 
+        <MaterialReflections intensity={.16} />
         <BroadcastCamera matchStateRef={matchStateRef} replayMode={replayMode} />
 
         <Suspense fallback={null}>

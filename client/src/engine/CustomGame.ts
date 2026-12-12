@@ -1,4 +1,4 @@
-export const TEMPLATES = ['neon-drift', 'orb-rush', 'signal-duel', 'tile-tactics'] as const;
+export const TEMPLATES = ['neon-drift', 'sky-stack', 'dash-run', 'orb-rush', 'signal-duel', 'tile-tactics'] as const;
 export const DIFFICULTIES = ['relaxed', 'standard', 'expert'] as const;
 
 export type Template = (typeof TEMPLATES)[number];

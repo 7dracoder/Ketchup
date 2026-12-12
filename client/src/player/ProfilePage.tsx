@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchProfile, redeemReward, type ProfileData, type Progress, type Reward, type Rival } from '../account/api';
-import { agentHttpBase, ensureGuest, justUpgraded, signIn, signOut, startUpgrade, waitForPro, type AccountInfo } from '../account/WhopAccount';
+import { agentHttpBase, ensureGuest, justUpgraded, signOut, startUpgrade, waitForPro, type AccountInfo } from '../account/WhopAccount';
+import { PlayerLogin } from '../ui/PlayerLogin';
 import { TopBar } from '../ui/TopBar';
 import { GAMES } from '../lobby/catalog';
 
@@ -76,7 +77,7 @@ function TodayCard({ progress }: { progress: Progress }): React.ReactElement {
 
 function PlayerIdentity({ account }: { account?: AccountInfo }) {
   const linked = Boolean(account?.signed_in && !account.guest);
-  const name = linked ? account?.user?.name || 'Whop player' : 'Guest player';
+  const name = linked ? account?.user?.name || 'Player' : 'Guest player';
   const picture = linked ? account?.user?.picture : undefined;
   const [pictureFailed, setPictureFailed] = useState(false);
   return (
@@ -87,16 +88,15 @@ function PlayerIdentity({ account }: { account?: AccountInfo }) {
       <div className="stack grow">
         <div className="row player-identity-title">
           <h2 className="section-title">{name}</h2>
-          {linked ? <span className="chip chip-green">Whop linked</span> : null}
+          {linked ? <span className="chip chip-green">{account?.user?.id.startsWith('google_') ? 'Google' : 'Whop'} linked</span> : null}
           {account?.plan === 'pro' ? <span className="chip chip-amber">Rival Pass</span> : null}
         </div>
         <p className="muted arcade-rules">{linked
-          ? 'Your Ketchup progress and rewards are tied to this Whop account.'
+          ? 'Your Ketchup progress and rewards are tied to this account.'
           : account?.guest ? 'Your guest progress is tied to this browser.' : 'You can play as a guest.'}</p>
       </div>
       {linked ? <button type="button" className="btn" onClick={signOut}>Sign out</button>
-        : account?.can_sign_in ? <button type="button" className="btn btn-primary" onClick={signIn}>Sign in with Whop</button>
-          : null}
+        : <PlayerLogin account={account} />}
     </section>
   );
 }

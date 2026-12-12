@@ -10,7 +10,7 @@ echo "▸ Agent server: installing Python packages…"
 cd agents
 [ -d .venv ] || python3 -m venv .venv
 ./.venv/bin/python -m pip install -q -r requirements.txt
-./.venv/bin/python -m server &
+SPONSOR_DEMO="${SPONSOR_DEMO:-1}" NPC_GUEST_PROGRESS="${NPC_GUEST_PROGRESS:-1}" BILT_DEMO="${BILT_DEMO:-1}" ./.venv/bin/python -m server &
 SERVER=$!
 CLIENT=
 trap 'kill "$SERVER" ${CLIENT:+"$CLIENT"} 2>/dev/null || true' EXIT
@@ -27,6 +27,7 @@ cd ..
 echo
 echo "  Ketchup      http://localhost:5173/"
 echo "  Profile      http://localhost:5173/profile"
+echo "  Sponsor desk http://localhost:5173/sponsor"
 echo "  Create game  http://localhost:5173/create"
 echo "  Tennis       http://localhost:5173/match"
 echo "  Signal Duel  http://localhost:5173/signal-duel"

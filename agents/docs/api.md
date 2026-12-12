@@ -6,6 +6,41 @@ The short version: the game describes itself once and reports what the player do
 
 Nothing here is tied to one game. A game plugs in by describing itself in `setup`, and every other message uses the names it gave there. Tennis and CS:GO are worked through in full in [examples.md](examples.md), and their `setup` files are in [../examples/](../examples/).
 
+## Sponsored games (optional)
+
+`POST /sponsor/register` with `{email,password,company}` or `POST /sponsor/login`
+with `{email,password}` returns `{token,company}`. Use at least eight password characters.
+Use `Authorization: Bearer <token>` on subsequent `/sponsor` requests, including
+`POST /sponsor/logout`. One account owns one organization; names are display-only.
+
+- `GET /sponsor/campaigns` returns `{campaigns,demo,price}`. POST there to create a
+  draft; PUT or DELETE `/sponsor/campaigns/{slug}` to replace or delete an unpaid draft.
+- Editable JSON: `brand`, `description`, `audience`, `message`, `callout`, `cta`, HTTPS
+  `url`, optional `logo` (empty string or static PNG data URL up to 200 KiB), `color`
+  (`#rrggbb`), `game`, `points` (1–10), `dailyCap` (1–100), `budget` (1–100000),
+  `start` and `end` (inclusive UTC YYYY-MM-DD). The response adds `slug`, `status`,
+  `plays`, `rounds`, `issued`, `clicks`.
+- Sky Stack, Dash Run and Neon Drift also accept optional `gameTitle` (44 characters),
+  `item` (18 characters), `setting` (`sunset`, `midnight`, `lagoon`) and `difficulty`
+  (`relaxed`, `standard`, `expert`). Item scores are separate from campaign rewards.
+- Authenticated `POST /sponsor/design` sends `brand`, `description`, `audience`, `request`
+  and `current` (creative settings as text) to Claude. Returns a proposed game, world
+  settings, message, callout and CTA without saving or paying. Requires Claude and
+  either local demo mode or `SPONSOR_AI=1`. Limit access before enabling paid calls.
+- POST `/sponsor/campaigns/{slug}/checkout` for `{purchase_url}` or local `{demo:true}`.
+  POST `/pause` or `/resume` under that same campaign to change availability.
+  See [running.md](running.md) for approval and checkout requirements.
+- `GET /campaigns` returns `{campaigns}`; `GET /campaigns/{slug}` returns one live
+  campaign. Neither exposes audience, budget, dates or stats. POST `/campaigns/{slug}/click`
+  for an outbound CTA click.
+
+On `/ws` add `campaign=<slug>` alongside the **player** `session` token. Use the
+matching live `setup.game` (`sky-stack`, `dash-run`, `tennis`, `neon-drift`, `orb-rush`, `signal-duel` or
+`tile-tactics`). Do not bind a campaign in previews; `preview=1` also disables binding.
+No message changes: the existing checked `round_end` awards a bonus once per round in
+the match, limited by remaining player UTC daily points and campaign budget. Paused,
+expired and exhausted campaigns award nothing.
+
 ## What a game does to plug in
 
 1. It describes itself in `setup`: its NPCs, the choices they make, the things that can happen, and the pictures it can send. That is 50 to 100 lines of JSON, written once.
@@ -121,6 +156,7 @@ How a condition is checked:
 | `frames` | game to agents | about once a second during a round | Gives the watcher model something to look at |
 | `round_end` | game to agents | when a round ends | Says who won and how, and whether a break starts |
 | `player_read` | agents to game | during a round, after player events | The latest read of how this player plays |
+| `campaign_reward` | agents to game | after an eligible sponsored round | Confirms bonus Ketchup points recorded for the player |
 | `strategy_update` | agents to game | any time during a match | The new behaviour, plus what to show on the break screen. The game swaps it in at the next gap between rounds. |
 | `error` | agents to game | when a message doesn't fit `setup` | Says exactly what is wrong. The socket stays open. |
 
@@ -572,7 +608,7 @@ It says who won the round and how. It also says whether a break starts now.
 }
 ```
 
-Nothing comes straight back. Before the next round starts, the game swaps in the newest `strategy_update` it holds.
+Only a credited campaign bonus produces a `campaign_reward` confirmation. It carries the same `match_id`, the positive integer `round` and the actual `points` credited (integer 1–10 after limits). Never wait for a confirmation: ordinary games, duplicate rounds and exhausted budgets produce none. Before the next round starts, the game swaps in the newest `strategy_update` it holds.
 
 ## 6. player_read
 

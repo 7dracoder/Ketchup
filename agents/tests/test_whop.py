@@ -12,7 +12,7 @@ import pytest
 from fakes import Client, FakeAdapter, FakeDesigner, FakeWatcher, fast_settings, running, tennis_setup
 from test_server_flow import play_round
 
-from server import whop
+from server import google, whop
 from server.app import create_app
 from server.interfaces import PlayerState
 from server.profiles import ProfileStore
@@ -120,7 +120,12 @@ async def test_sign_in_trades_the_code_for_our_own_token(whop_on):
         await whop.finish_sign_in("the_code", state)
 
 
-async def test_profile_login_preserves_guest_progress_and_binds_the_oauth_callback(tmp_path, whop_on, monkeypatch):
+@pytest.mark.parametrize("method", ["whop", "google"])
+async def test_profile_login_preserves_guest_progress_and_binds_the_oauth_callback(tmp_path, whop_on, monkeypatch, method):
+    if method == "google":
+        monkeypatch.setattr(whop, "CLIENT_ID", "")
+        monkeypatch.setattr(google, "CLIENT_ID", "test-client")
+        monkeypatch.setattr(google, "CLIENT_SECRET", "test-secret")
     app = create_app(real_parts=False, data_dir=tmp_path)
     guest_token = whop.guest_token()
     guest_id = whop.read_token(guest_token)["id"]
@@ -128,6 +133,12 @@ async def test_profile_login_preserves_guest_progress_and_binds_the_oauth_callba
     store.round_ended(guest_id, "tennis", won=True, after_adapting=False)
 
     def provider_response(request: httpx.Request):
+        if method == "google":
+            if request.url.host == "oauth2.googleapis.com":
+                assert b"code_verifier=" in request.content
+                return httpx.Response(200, json={"access_token": "mock"})
+            assert request.url.host == "openidconnect.googleapis.com"
+            return httpx.Response(200, json={"sub": "123456", "name": "Sam", "picture": USER["picture"]})
         if request.url.path == "/oauth/token":
             return httpx.Response(200, json={"access_token": "test_whop_token"})
         assert request.url.path == "/oauth/userinfo"
@@ -136,8 +147,8 @@ async def test_profile_login_preserves_guest_progress_and_binds_the_oauth_callba
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider_response)) as provider:
         finish = whop.finish_sign_in
 
-        async def exchange(code, state):
-            return await finish(code, state, client=provider)
+        async def exchange(code, state, **kwargs):
+            return await finish(code, state, client=provider, **kwargs)
 
         async def no_purchase(user_id, client=None):
             return False
@@ -146,7 +157,8 @@ async def test_profile_login_preserves_guest_progress_and_binds_the_oauth_callba
         monkeypatch.setattr(whop, "has_access", no_purchase)
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://localhost:8000") as browser:
-            start = await browser.post("/auth/whop/login", headers={"Origin": "http://localhost:5173"}, data={
+            assert (await browser.get("/me")).json()["providers"][method]
+            start = await browser.post(f"/auth/{method}/login", headers={"Origin": "http://localhost:5173"}, data={
                 "return_to": "http://localhost:5173/profile", "guest": guest_token,
             })
             assert start.status_code == 303
@@ -156,16 +168,16 @@ async def test_profile_login_preserves_guest_progress_and_binds_the_oauth_callba
             callback = {"code": "whop_code", "state": query["state"]}
 
             async with httpx.AsyncClient(transport=transport, base_url="http://localhost:8000") as other_browser:
-                rejected = await other_browser.get("/auth/whop/callback", params=callback)
+                rejected = await other_browser.get(f"/auth/{method}/callback", params=callback)
                 assert rejected.status_code == 400
                 assert "Start sign-in from this browser" in rejected.text
 
-            accepted = await browser.get("/auth/whop/callback", params=callback)
+            accepted = await browser.get(f"/auth/{method}/callback", params=callback)
             assert accepted.status_code == 302
             returned_url, token = accepted.headers["location"].split("#whop_session=")
             assert returned_url == "http://localhost:5173/profile"
             profile = (await browser.get("/me/progress", headers={"Authorization": f"Bearer {token}"})).json()
-            assert profile["account"]["user"] == USER
+            assert profile["account"]["user"] == (USER if method == "whop" else {**USER, "id": "google_123456"})
             assert not profile["account"]["guest"]
             assert profile["progress"]["wins"] == 1
             assert profile["progress"]["points"] > 0

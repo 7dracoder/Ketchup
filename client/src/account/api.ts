@@ -1,6 +1,28 @@
 // Typed calls to the agent server's player profile endpoints.
 import { agentHttpBase, getSessionToken, tzOffset, type AccountInfo } from './WhopAccount';
 
+// The marketplace never uses player credentials, even when both accounts are signed in.
+export async function marketplace<T>(path: string, method = 'GET', body?: unknown, token?: string): Promise<T> {
+  const base = agentHttpBase();
+  if (!base) throw new Error('Campaigns are not configured on this server.');
+  const response = await fetch(base + path, {
+    method, credentials: 'omit', cache: 'no-store',
+    headers: {
+      ...(token && { Authorization: `Bearer ${token}` }),
+      ...(body !== undefined && { 'Content-Type': 'application/json' }),
+    },
+    body: JSON.stringify(body), keepalive: path.endsWith('/click'),
+    signal: AbortSignal.timeout(method === 'GET' ? 6500 : 20000),
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    const error = new Error(data.error || 'Could not load campaign data.');
+    if (response.status === 401) error.name = 'Unauthorized';
+    throw error;
+  }
+  return data;
+}
+
 export interface Goal {
   id: string;
   title: string;

@@ -6,6 +6,11 @@
   publish = "dist"
 
 [[redirects]]
+  from = "/sponsor"
+  to = "/sponsor.html"
+  status = 200
+
+[[redirects]]
   from = "/match"
   to = "/match.html"
   status = 200
@@ -28,6 +33,16 @@
 [[redirects]]
   from = "/tile-tactics"
   to = "/tile-tactics.html"
+  status = 200
+
+[[redirects]]
+  from = "/sky-stack"
+  to = "/sky-stack.html"
+  status = 200
+
+[[redirects]]
+  from = "/dash-run"
+  to = "/dash-run.html"
   status = 200
 
 [[redirects]]

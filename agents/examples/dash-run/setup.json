@@ -1,0 +1,85 @@
+{
+  "type": "setup",
+  "match_id": "dash-run-example",
+  "game": "dash-run",
+  "mode": "live",
+  "about": "Sprint down a rooftop track. Change lanes and jump hurdles to collect more tokens than the rival.",
+  "goal": "Respond to recurring player habits while keeping every round competitive.",
+  "plan": {
+    "rounds": 3,
+    "break_every": 0,
+    "break_seconds": 0,
+    "update_seconds": 10
+  },
+  "npcs": {
+    "rival": {
+      "about": "The competing bot.",
+      "decisions": {
+        "pace": {
+          "when": "Choose an approach at the start of each round.",
+          "options": {
+            "balanced": "Score steadily.",
+            "fast_start": "Score quickly early on.",
+            "late_charge": "Score quickly near the end."
+          }
+        }
+      }
+    }
+  },
+  "events": {
+    "rival_plan": {
+      "about": "The approach selected by the rival.",
+      "fields": {
+        "pace": [
+          "balanced",
+          "fast_start",
+          "late_charge"
+        ]
+      }
+    },
+    "gate": {
+      "about": "Player action and result.",
+      "fields": {
+        "lane": [
+          "left",
+          "middle",
+          "right"
+        ],
+        "result": [
+          "collected",
+          "miss",
+          "hit"
+        ]
+      }
+    }
+  },
+  "facts": {
+    "last_zone": [
+      "left",
+      "middle",
+      "right",
+      "none"
+    ]
+  },
+  "default_behaviour": {
+    "version": 1,
+    "npcs": {
+      "rival": {
+        "decisions": {
+          "pace": {
+            "balanced": {
+              "base": 1
+            },
+            "fast_start": {
+              "base": 1
+            },
+            "late_charge": {
+              "base": 1
+            }
+          }
+        },
+        "rules": []
+      }
+    }
+  }
+}

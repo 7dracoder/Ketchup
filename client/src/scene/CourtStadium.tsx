@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
+import { useSponsorBoard } from './useSponsorBoard';
 
 const DRACO_DECODER_PATH = '/models/draco/';
 useGLTF.setDecoderPath(DRACO_DECODER_PATH);
@@ -46,7 +47,7 @@ function lettering(text: string, w: number, h: number): THREE.CanvasTexture {
  * The lettering was exported from Blender text: it reads along local +X, its up is local -Z and
  * it faces local +Y.
  */
-function rebrand(mesh: THREE.Mesh): void {
+function rebrand(mesh: THREE.Mesh, board: THREE.CanvasTexture | null): void {
   mesh.visible = false;
   const geometry = mesh.geometry;
   geometry.computeBoundingBox();
@@ -56,8 +57,8 @@ function rebrand(mesh: THREE.Mesh): void {
   const h = box.max.z - box.min.z;
   if (w <= 0 || h <= 0) return;
   const old = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
-  const texture = lettering(BRAND, w, h);
-  const material = new THREE.MeshStandardMaterial({
+  const texture = board ?? lettering(BRAND, w, h);
+  const material = board ? new THREE.MeshBasicMaterial({ map: board, toneMapped: false }) : new THREE.MeshStandardMaterial({
     map: texture,
     color: old?.color ? old.color.clone() : new THREE.Color('#ffffff'),
     emissive: old?.emissive ? old.emissive.clone() : new THREE.Color('#000000'),
@@ -89,6 +90,7 @@ function rebrand(mesh: THREE.Mesh): void {
  */
 export function CourtStadium() {
   const { scene } = useGLTF('/models/court_stadium.glb', DRACO_DECODER_PATH);
+  const board = useSponsorBoard();
 
   const cloned = useMemo(() => {
     const copy = scene.clone(true);
@@ -110,9 +112,9 @@ export function CourtStadium() {
         }
       }
     });
-    oldLettering.forEach(rebrand); // after the walk, so new planes aren't walked
+    oldLettering.forEach(mesh => rebrand(mesh, board)); // after the walk, so new planes aren't walked
     return copy;
-  }, [scene]);
+  }, [scene, board]);
 
   return (
     <group name="CourtStadium">

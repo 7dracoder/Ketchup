@@ -1,4 +1,4 @@
-// Section 16.1: Compact bottom-left webcam PiP (~200x150px) over the 3D court viewport.
+// Camera preview in the player rail, outside the court.
 // Mirrors the display video for intuitive player feedback while keeping `frames.views.player_cam`
 // completely untouched/unmirrored, draws tracked dominant arm landmarks, and displays live chips
 // for FOREHAND/BACKHAND, arm zone (LEFT/CENTER/RIGHT), and swing-start flash.
@@ -12,6 +12,7 @@ const PIP_W = 200;
 const PIP_H = 122;
 
 export interface WebcamHudPipProps {
+  error: string | null;
   webcamStatus: 'idle' | 'loading' | 'running' | 'error';
   wing: StrokeWing;
   armZone: ArmZone;
@@ -19,6 +20,7 @@ export interface WebcamHudPipProps {
 }
 
 export const WebcamHudPip: React.FC<WebcamHudPipProps> = ({
+  error,
   webcamStatus,
   wing,
   armZone,
@@ -154,11 +156,8 @@ export const WebcamHudPip: React.FC<WebcamHudPipProps> = ({
   return (
     <div
       style={{
-        position: 'absolute',
-        left: 18,
-        bottom: 18,
+        margin: '12px auto',
         width: PIP_W,
-        zIndex: 20,
         pointerEvents: 'none',
         borderRadius: 8,
         overflow: 'hidden',
@@ -176,7 +175,7 @@ export const WebcamHudPip: React.FC<WebcamHudPipProps> = ({
         style={{ display: 'block', width: PIP_W, height: PIP_H }}
       />
 
-      {/* Three compact detection chips below live picture */}
+      {error ? <div role="status" style={{ padding: 8, fontSize: 12, color: 'var(--ink)' }}>{error}</div> :
       <div
         style={{
           height: 28,
@@ -232,7 +231,7 @@ export const WebcamHudPip: React.FC<WebcamHudPipProps> = ({
         >
           {swingFlashActive ? 'SWING!' : 'TRACK'}
         </span>
-      </div>
+      </div>}
     </div>
   );
 };

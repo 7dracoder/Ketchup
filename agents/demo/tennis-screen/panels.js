@@ -593,7 +593,7 @@ function leftHtml(left, ground, rows) {
   const open = '<section class="panel' + (ground === "light" ? " light" : "") + '">';
   if (!rows.length) {
     return open + head(left.title, "Player habits", false) +
-      '<p class="quiet">' + icon("now") + "<span>Waiting for your first shots.</span></p></section>";
+      '<p class="quiet">' + icon("now") + "<span>Learning from your first moves.</span></p></section>";
   }
   return open + head(left.title, rateText(left.rate), false) + '<ul class="reads">' + rows.map(leftRow).join("") + "</ul>" +
     (left.like ? '<p class="quiet like">' + icon("now") + '<span class="label">' + esc(left.like.text) + '</span><span class="num">' +

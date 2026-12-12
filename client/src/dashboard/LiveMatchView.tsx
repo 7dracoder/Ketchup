@@ -1,23 +1,18 @@
-// Frontier AI Lab 3D Evaluation Console (`/match`):
-//   - Top Studio Header:  Lab identity, active match_id + policy version, live hardware/vision/WS links
-//   - Three-Column Body:
-//       1. Left rail:     `<npc-panel side="left" />` (Decision 1 short-loop player read)
-//       2. Center stage:  Scoreboard bar + completely uncovered 3D court (`<SceneSlot />`) + kinematics footer
-//       3. Right rail:    `<npc-panel side="right" />` (long-loop strategy adaptation)
-
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import type { ArmZone, MatchRenderState, RecordedShot, StrategyVisualCue, StrokeWing } from '@shared/contracts';
-import { TENNIS_MATCH_PLAN, TENNIS_SETTINGS_BOUNDS } from '@shared/agentProtocol';
+import type { ArmZone, MatchRenderState, RecordedShot, StrokeWing } from '@shared/contracts';
+import { TENNIS_MATCH_PLAN } from '@shared/agentProtocol';
 import { hardwareInput, type BleLinkStatus, type RacketLinkKind } from '../hardware/HardwareInputManager';
 import { AgentClient, type AgentConnectionStatus } from '../ai/AgentClient';
 import { OpponentBrain } from '../ai/OpponentBrain';
 import { TennisMatchEngine, createInitialMatchRenderState } from '../engine/TennisMatchEngine';
 import { captureCourtJpeg } from './CourtFrameCapture';
-import { PauseDashboard, type PointWinnerRecord } from './PauseDashboard';
+import { PauseDashboard } from './PauseDashboard';
 import { SceneSlot } from './SceneSlot';
 import { WebcamHudPip } from './WebcamHudPip';
 import { PlayerNav } from '../ui/PlayerNav';
-import { agentHttpBase } from '../account/WhopAccount';
+import { loadMatchPanels } from '../ui/MatchLayout';
+import { isPreview } from '../account/campaigns';
+import { confirmBonus, SponsorStrip } from '../ui/Sponsor';
 
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
@@ -35,37 +30,7 @@ declare global {
   }
 }
 
-interface SwingTelemetrySnapshot {
-  wing: string;
-  shotType: string;
-  power: number;
-  rotation: number;
-  confidence: number;
-}
-
-interface ShotCalloutBadge {
-  id: number;
-  title: string;
-  subtitle: string;
-  color: string;
-  missed?: boolean;
-}
-
-interface OpponentShotSnapshot {
-  shotType: string;
-  lands: string;
-  byRule: boolean;
-}
-
 const MONO = "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
-
-const CUE_LABELS: Record<StrategyVisualCue, { label: string; color: string }> = {
-  balanced: { label: 'BALANCED', color: '#0284c7' },
-  aggressive: { label: 'FLAT_PRESSURE', color: '#dc2626' },
-  net_rush: { label: 'NET_INTERCEPT', color: '#d97706' },
-  defensive_wall: { label: 'DEEP_RESET', color: '#059669' },
-  slice_trap: { label: 'SLICE_DROP_TRAP', color: '#7c3aed' },
-};
 
 const TelemetryPill: React.FC<{
   dotColor: string;
@@ -115,9 +80,7 @@ export const LiveMatchView: React.FC = () => {
   const leftPanelRef = useRef<HTMLElement | null>(null);
   const rightPanelRef = useRef<HTMLElement | null>(null);
   const matchEpochRef = useRef(0);
-  const calloutTimerRef = useRef<number | null>(null);
   const swingFlashTimerRef = useRef<number | null>(null);
-  const calloutSeqRef = useRef(0);
   // Section 19.3: Track player shots since previous pause + point outcome (won=green, lost=red)
   const shotsSincePauseRef = useRef<Array<{ shot: RecordedShot; round: number }>>([]);
   const roundWinnersRef = useRef<Map<number, 'player' | 'opponent'>>(new Map());
@@ -128,21 +91,12 @@ export const LiveMatchView: React.FC = () => {
   const [score, setScore] = useState<MatchRenderState['score']>(matchStateRef.current.score);
   const [agentStatus, setAgentStatus] = useState<AgentConnectionStatus>('connecting');
   const [matchId, setMatchId] = useState<string>('');
-  const [policyVersion, setPolicyVersion] = useState<number>(0);
-  const [opponentSpeed, setOpponentSpeed] = useState<number>(
-    TENNIS_SETTINGS_BOUNDS.opponent_speed.default,
-  );
-  const [visualCue, setVisualCue] = useState<StrategyVisualCue>('balanced');
-
   const [recentShots, setRecentShots] = useState<RecordedShot[]>([]);
   // The latest shots are read through a ref so `buildColoredPauseArcs` keeps one identity.
   // With `recentShots` in its deps, every recorded shot re-ran the match effect and restarted the match.
   const recentShotsRef = useRef<RecordedShot[]>([]);
   recentShotsRef.current = recentShots;
   const [pauseColoredArcs, setPauseColoredArcs] = useState<RecordedShot[]>([]);
-  const [pointWinners, setPointWinners] = useState<PointWinnerRecord[]>([]);
-  const [rallyShotCount, setRallyShotCount] = useState<number>(0);
-
   const [imuConnected, setImuConnected] = useState(false);
   const [imuHz, setImuHz] = useState(0);
   const [imuCalibrated, setImuCalibrated] = useState(false);
@@ -150,35 +104,14 @@ export const LiveMatchView: React.FC = () => {
   const [imuLinkError, setImuLinkError] = useState<string | null>(null);
   const [imuLinkKind, setImuLinkKind] = useState<RacketLinkKind | 'relay'>('none');
   const [webcamActive, setWebcamActive] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
   const [webcamStatus, setWebcamStatus] = useState<'idle' | 'loading' | 'running' | 'error'>('idle');
   const [armZone, setArmZone] = useState<ArmZone>('center');
   const [armWing, setArmWing] = useState<StrokeWing>('forehand');
   const [swingFlashActive, setSwingFlashActive] = useState(false);
-  const [strikeWindowLive, setStrikeWindowLive] = useState(false);
-  const [lastSwing, setLastSwing] = useState<SwingTelemetrySnapshot | null>(null);
-  const [shotCallout, setShotCallout] = useState<ShotCalloutBadge | null>(null);
-  const [lastAiShot, setLastAiShot] = useState<OpponentShotSnapshot | null>(null);
-  const [shotMix, setShotMix] = useState<{ topspin: number; slice: number; dropshot: number; fh: number; total: number }>({
-    topspin: 0,
-    slice: 0,
-    dropshot: 0,
-    fh: 0,
-    total: 0,
-  });
+  const [hits, setHits] = useState(0);
   const [showSidePanels, setShowSidePanels] = useState(true);
   const [showPausedArcs, setShowPausedArcs] = useState(true);
-
-  const showTimedCallout = useCallback((badge: Omit<ShotCalloutBadge, 'id'>) => {
-    const id = ++calloutSeqRef.current;
-    setShotCallout({ ...badge, id });
-    if (calloutTimerRef.current !== null) {
-      window.clearTimeout(calloutTimerRef.current);
-    }
-    calloutTimerRef.current = window.setTimeout(() => {
-      calloutTimerRef.current = null;
-      setShotCallout((cur) => (cur && cur.id === id ? null : cur));
-    }, 1250);
-  }, []);
 
   const buildColoredPauseArcs = useCallback((): RecordedShot[] => {
     // Section 19.3: Player shots since previous pause colored GREEN (point won) vs RED (point lost)
@@ -210,17 +143,9 @@ export const LiveMatchView: React.FC = () => {
     roundWinnersRef.current.clear();
     seenShotIdsRef.current.clear();
     setRecentShots([]);
+    setHits(0);
     setPauseColoredArcs([]);
-    setPointWinners([]);
-    setRallyShotCount(0);
-    setLastSwing(null);
-    setShotCallout(null);
-    setLastAiShot(null);
-    setShotMix({ topspin: 0, slice: 0, dropshot: 0, fh: 0, total: 0 });
     setShowPausedArcs(true);
-    setPolicyVersion(0);
-    setOpponentSpeed(TENNIS_SETTINGS_BOUNDS.opponent_speed.default);
-    setVisualCue('balanced');
     setPhase('ready');
     setScore({ ...engine.getRenderState().score });
 
@@ -230,8 +155,6 @@ export const LiveMatchView: React.FC = () => {
     void readyPromise.then(() => {
       if (matchEpochRef.current !== epoch) return;
       if (engine.getRenderState().phase !== 'ready') return;
-      setPolicyVersion(brain.getActiveBehaviour().version);
-      setOpponentSpeed(brain.getSettings().opponent_speed);
       engine.startMatch();
       engine.syncToRenderState(matchStateRef.current);
       setPhase(engine.getRenderState().phase);
@@ -244,10 +167,11 @@ export const LiveMatchView: React.FC = () => {
     hardwareInput.start();
     const unsubWebcam = hardwareInput.webcam.subscribe((snap) => {
       setWebcamStatus(snap.status);
+      setCameraError(snap.error);
     });
     // Auto-start laptop webcam so the agent server receives `frames.views.player_cam` and
     // TennisSwingDetector tracks Forehand/Backhand + Topspin/Slice/Dropshot live!
-    void hardwareInput.webcam.start();
+    if (!isPreview()) void hardwareInput.webcam.start();
 
     const brain = new OpponentBrain();
     brainRef.current = brain;
@@ -255,23 +179,10 @@ export const LiveMatchView: React.FC = () => {
     const agent = new AgentClient({
       mode: 'live',
       callbacks: {
+        onReward: confirmBonus,
         onStatus: (status) => {
           setAgentStatus(status);
-          const base = agentHttpBase();
-          // Load the strategy panels from the connected game server.
-          if (
-            base && status === 'connected' &&
-            typeof customElements !== 'undefined' &&
-            !customElements.get('npc-panel') &&
-            !document.querySelector('script[data-npc-panels-retry]')
-          ) {
-            const s = document.createElement('script');
-            s.type = 'module';
-            s.dataset.npcPanelsRetry = '1';
-            s.src = `${base}/screen/panels.js?t=${Date.now()}`;
-            s.onerror = () => s.remove();
-            document.head.appendChild(s);
-          }
+          if (status === 'connected') loadMatchPanels();
         },
         onReady: (msg) => {
           if (engineRef.current && engineRef.current.getRenderState().phase !== 'ready') {
@@ -279,7 +190,6 @@ export const LiveMatchView: React.FC = () => {
             brain.queueStrategyUpdate({ behaviour: msg.behaviour });
           } else {
             brain.applyReadyBehaviour(msg.behaviour);
-            setPolicyVersion(msg.behaviour.version);
           }
         },
         onPlayerRead: (msg) => {
@@ -305,54 +215,14 @@ export const LiveMatchView: React.FC = () => {
       sink: {
         onAgentEvent: (evt) => {
           agent.sendEvent(evt);
-          if (evt.name === 'shot' && evt.by === 'opponent') {
-            setLastAiShot({
-              shotType: String(evt.data.shot_type ?? 'topspin').toUpperCase(),
-              lands: String(evt.data.lands ?? 'middle_deep').toUpperCase(),
-              byRule: Array.isArray(evt.by_rule) && evt.by_rule.length > 0,
-            });
-          } else if (evt.name === 'shot' && evt.by === 'player') {
-            const st = String(evt.data.shot_type ?? 'topspin');
-            const sd = String(evt.data.side ?? 'forehand');
-            const pwrPct = Math.round(Number(evt.data.power ?? 0.65) * 100);
-            const color =
-              st === 'slice' ? '#d97706' : st === 'dropshot' ? '#059669' : '#0284c7';
-            showTimedCallout({
-              title: `${sd.toUpperCase()} ${st.toUpperCase()}`,
-              subtitle: `POWER ${pwrPct}%`,
-              color,
-            });
-            setShotMix((prev) => ({
-              topspin: prev.topspin + (st === 'topspin' ? 1 : 0),
-              slice: prev.slice + (st === 'slice' ? 1 : 0),
-              dropshot: prev.dropshot + (st === 'dropshot' ? 1 : 0),
-              fh: prev.fh + (sd === 'forehand' ? 1 : 0),
-              total: prev.total + 1,
-            }));
-          } else if (evt.name === 'missed_swing' && evt.by === 'player') {
-            const reasonRaw = String(evt.data.reason ?? 'missed');
-            const reasonLabel =
-              reasonRaw === 'too_early'
-                ? 'TOO EARLY'
-                : reasonRaw === 'too_late'
-                  ? 'TOO LATE'
-                  : 'OUT OF REACH';
-            showTimedCallout({
-              title: 'MISSED',
-              subtitle: reasonLabel,
-              color: '#dc2626',
-              missed: true,
-            });
-          }
+          if (evt.name === 'shot' && evt.by === 'player') setHits(n => n + 1);
         },
         onAgentRoundEnd: (roundEnd) => {
           agent.sendRoundEnd(roundEnd);
           setScore({ ...engine.getRenderState().score });
-          setRallyShotCount(0);
           if (roundEnd.winner === 'player' || roundEnd.winner === 'opponent') {
             const w = roundEnd.winner;
             roundWinnersRef.current.set(roundEnd.round, w);
-            setPointWinners((prev) => [...prev, w]);
           }
         },
         onShotRecorded: () => {
@@ -367,7 +237,6 @@ export const LiveMatchView: React.FC = () => {
             }
           }
           setRecentShots([...hist.slice(-12)]);
-          setRallyShotCount(engine.getCurrentRallyShotCount());
         },
         onPhaseChange: (nextPhase) => {
           const prevPhase = prevPhaseRef.current;
@@ -381,8 +250,6 @@ export const LiveMatchView: React.FC = () => {
           }
           setPhase(nextPhase);
           setScore({ ...engine.getRenderState().score });
-          setPolicyVersion(brain.getActiveBehaviour().version);
-          setOpponentSpeed(brain.getSettings().opponent_speed);
         },
       },
     });
@@ -398,7 +265,6 @@ export const LiveMatchView: React.FC = () => {
     void agent.connectAndSetup().then(() => {
       if (cancelled || matchEpochRef.current !== initialEpoch) return;
       if (engine.getRenderState().phase !== 'ready') return;
-      setPolicyVersion(brain.getActiveBehaviour().version);
       engine.startMatch();
       engine.syncToRenderState(matchStateRef.current);
       setPhase(engine.getRenderState().phase);
@@ -418,14 +284,6 @@ export const LiveMatchView: React.FC = () => {
     });
     const unsubSwing = hardwareInput.onSwing((evt) => {
       engine.handlePlayerSwing(evt);
-      setRallyShotCount(engine.getCurrentRallyShotCount());
-      setLastSwing({
-        wing: evt.wing.toUpperCase(),
-        shotType: evt.shotType.toUpperCase(),
-        power: evt.power,
-        rotation: evt.rotation,
-        confidence: Math.round((evt.confidence ?? 0.85) * 100),
-      });
     });
 
     // Capture-phase listener so Space during `ready`/`demo_pause` acts cleanly without firing a swing,
@@ -438,7 +296,6 @@ export const LiveMatchView: React.FC = () => {
       if ((e.code === 'Space' || e.code === 'Enter') && curPhase === 'ready') {
         e.preventDefault();
         e.stopImmediatePropagation();
-        setPolicyVersion(brain.getActiveBehaviour().version);
         engine.startMatch();
         engine.syncToRenderState(matchStateRef.current);
         setPhase(engine.getRenderState().phase);
@@ -517,8 +374,6 @@ export const LiveMatchView: React.FC = () => {
         setWebcamActive(hw.arm.active);
         setArmZone(hw.arm.armZone);
         setArmWing(hw.arm.wing);
-        setStrikeWindowLive(incomingToPlayer);
-        setVisualCue(matchStateRef.current.opponent.strategyVisualCue ?? 'balanced');
       }
 
       if (engine.getRenderState().phase === 'rally' && now - lastFrameSentMs >= 1000) {
@@ -549,10 +404,6 @@ export const LiveMatchView: React.FC = () => {
       cancelled = true;
       matchEpochRef.current += 1;
       cancelAnimationFrame(rafId);
-      if (calloutTimerRef.current !== null) {
-        window.clearTimeout(calloutTimerRef.current);
-        calloutTimerRef.current = null;
-      }
       if (swingFlashTimerRef.current !== null) {
         window.clearTimeout(swingFlashTimerRef.current);
         swingFlashTimerRef.current = null;
@@ -565,7 +416,7 @@ export const LiveMatchView: React.FC = () => {
       hardwareInput.webcam.stop();
       agent.disconnect();
     };
-  }, [handleRestart, showTimedCallout, buildColoredPauseArcs]);
+  }, [handleRestart, buildColoredPauseArcs]);
 
   // Sections 16.3 & 19.2: Keep `match` and `paused` DOM attributes synced on both `<npc-panel>` custom elements
   const isPaused = phase === 'demo_pause';
@@ -650,7 +501,6 @@ export const LiveMatchView: React.FC = () => {
     const brain = brainRef.current;
     if (!engine || !brain) return;
     if (engine.getRenderState().phase !== 'ready') return;
-    setPolicyVersion(brain.getActiveBehaviour().version);
     engine.startMatch();
     engine.syncToRenderState(matchStateRef.current);
     setPhase(engine.getRenderState().phase);
@@ -684,7 +534,6 @@ export const LiveMatchView: React.FC = () => {
         : 'LOCAL PLAY';
 
   const shortMatchId = matchId ? matchId.replace(/^tennis_/, '').slice(-8) : 'init';
-  const cueMeta = CUE_LABELS[visualCue] ?? CUE_LABELS.balanced;
 
   return (
     <div
@@ -698,7 +547,7 @@ export const LiveMatchView: React.FC = () => {
       }}
     >
       {/* Row 1: Frontier AI Lab Studio Header */}
-      <header
+      <header className="tennis-header"
         style={{
           height: 42,
           flexShrink: 0,
@@ -860,7 +709,7 @@ export const LiveMatchView: React.FC = () => {
             type="button"
             className="lab-btn"
             onClick={handleToggleWebcam}
-            title="Toggle laptop webcam for pose tracking & player_cam frames for the agent server"
+            title={cameraError ?? 'Toggle laptop webcam for pose tracking & player_cam frames for the agent server'}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -901,7 +750,7 @@ export const LiveMatchView: React.FC = () => {
                   ? 'INIT'
                   : webcamStatus === 'running'
                     ? 'ON'
-                    : 'OFF'}
+                    : webcamStatus === 'error' ? 'RETRY' : 'OFF'}
             </span>
           </button>
           <PlayerNav />
@@ -992,8 +841,10 @@ export const LiveMatchView: React.FC = () => {
         </div>
       </header>
 
+      <SponsorStrip count={hits} moment="Racket hit" connected={agentStatus === 'connected'} showLink />
+
       {/* Row 2: Section 9 & 19.2 Three-Column Body (expands to 30% / 40% / 30% during strategy pause) */}
-      <div
+      <div className="tennis-layout"
         style={{
           flex: 1,
           minHeight: 0,
@@ -1018,6 +869,10 @@ export const LiveMatchView: React.FC = () => {
             overflowY: 'auto',
           }}
         >
+          {!isPaused && webcamStatus !== 'idle' && (
+            <WebcamHudPip webcamStatus={webcamStatus} error={cameraError} wing={armWing}
+              armZone={armZone} swingFlashActive={swingFlashActive} />
+          )}
           <npc-panel
             ref={leftPanelRef}
             side="left"
@@ -1026,23 +881,17 @@ export const LiveMatchView: React.FC = () => {
           />
         </aside>
 
-        {/* Middle column: Scoreboard bar + 3D Court + Section 16 PiP/Callout + Kinematics Footer */}
-        <main
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            minWidth: 0,
-            minHeight: 0,
-            height: '100%',
-            background: 'var(--bg)',
-          }}
-        >
+        <main className="tennis-stage">
+          <SceneSlot
+            containerRef={sceneContainerRef}
+            matchStateRef={matchStateRef}
+            replayMode={isPaused && showPausedArcs}
+            replayArcs={isPaused ? pauseColoredArcs : recentShots}
+            onCanvasClick={handleCanvasClick}
+          />
           <PauseDashboard
             score={score}
             phase={phase}
-            breakEvery={TENNIS_MATCH_PLAN.break_every}
-            pointWinners={pointWinners}
-            rallyShotCount={rallyShotCount}
             onResume={handleResume}
             onRestart={handleRestart}
             onTogglePause={handleTogglePause}
@@ -1050,231 +899,6 @@ export const LiveMatchView: React.FC = () => {
             showPausedArcs={showPausedArcs}
             onTogglePausedArcs={handleTogglePausedArcs}
           />
-
-          {/* Studio Viewport Mat framing the scene's 3D CourtScene */}
-          <div style={{ flex: 1, minHeight: 0, padding: '8px 10px', position: 'relative' }}>
-            <SceneSlot
-              containerRef={sceneContainerRef}
-              matchStateRef={matchStateRef}
-              replayMode={isPaused && showPausedArcs}
-              replayArcs={isPaused ? pauseColoredArcs : recentShots}
-              onCanvasClick={handleCanvasClick}
-            />
-
-            {/* Section 16.1: Bottom-left mirrored webcam + pose landmarks PiP (hidden during pause) */}
-            {!isPaused && (
-              <WebcamHudPip
-                webcamStatus={webcamStatus}
-                wing={armWing}
-                armZone={armZone}
-                swingFlashActive={swingFlashActive}
-              />
-            )}
-
-            {/* Section 16.2: Wii-Sports-style floating shot type + power % badge next to player racket */}
-            {!isPaused && shotCallout && (
-              <div
-                key={shotCallout.id}
-                style={{
-                  position: 'absolute',
-                  left: '58%',
-                  bottom: '22%',
-                  transform: 'translate(-20%, 0)',
-                  zIndex: 25,
-                  pointerEvents: 'none',
-                  padding: '8px 14px',
-                  borderRadius: 10,
-                  background: 'rgba(15, 23, 42, 0.88)',
-                  border: `2px solid ${shotCallout.color}`,
-                  boxShadow: '0 10px 28px rgba(2, 6, 23, 0.45)',
-                  backdropFilter: 'blur(6px)',
-                  textAlign: 'left',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                <div
-                  style={{
-                    fontFamily: MONO,
-                    fontSize: 18,
-                    fontWeight: 800,
-                    letterSpacing: '0.04em',
-                    color: shotCallout.missed ? '#f87171' : '#ffffff',
-                    lineHeight: 1.15,
-                  }}
-                >
-                  <span
-                    style={{
-                      display: 'inline-block',
-                      width: 9,
-                      height: 9,
-                      borderRadius: '50%',
-                      background: shotCallout.color,
-                      marginRight: 8,
-                      verticalAlign: 'middle',
-                    }}
-                  />
-                  {shotCallout.title}
-                </div>
-                <div
-                  style={{
-                    fontFamily: MONO,
-                    fontSize: 13,
-                    fontWeight: 700,
-                    letterSpacing: '0.06em',
-                    color: shotCallout.missed ? '#fca5a5' : '#cbd5e1',
-                    marginTop: 2,
-                    paddingLeft: 17,
-                  }}
-                >
-                  {shotCallout.subtitle}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Bottom Tabular Kinematics & Policy Telemetry Strip (hidden during pause per Section 19.2) */}
-          {!isPaused && (
-          <footer
-            style={{
-              minHeight: 32,
-              flexShrink: 0,
-              display: 'flex',
-              flexWrap: 'wrap',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              padding: '4px 12px',
-              background: 'var(--surface)',
-              borderTop: '1px solid var(--border)',
-              fontFamily: MONO,
-              fontVariantNumeric: 'tabular-nums',
-              fontSize: 10.5,
-              color: 'var(--ink-2)',
-              columnGap: 12,
-              rowGap: 4,
-            }}
-          >
-            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 10, rowGap: 3, minWidth: 0 }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap' }}>
-                <span style={{ color: 'var(--ink-3)' }}>OPPONENT</span>
-                <span style={{ color: 'var(--ink)', fontWeight: 600 }}>v{policyVersion}</span>
-                <span style={{ color: 'var(--ink-3)' }}>·</span>
-                <span style={{ color: 'var(--ink)' }}>{opponentSpeed.toFixed(2)}x</span>
-                <span style={{ color: 'var(--ink-3)' }}>·</span>
-                <span style={{ color: cueMeta.color, fontWeight: 500 }}>{cueMeta.label}</span>
-              </span>
-
-              <span style={{ color: 'var(--border)' }}>|</span>
-
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap' }}>
-                <span
-                  style={{
-                    width: 6,
-                    height: 6,
-                    borderRadius: '50%',
-                    background: strikeWindowLive ? '#059669' : 'var(--border-strong)',
-                  }}
-                />
-                <span style={{ color: strikeWindowLive ? '#059669' : 'var(--ink-3)', fontWeight: 600 }}>
-                  {strikeWindowLive ? 'READY' : 'WAIT'}
-                </span>
-              </span>
-
-              <span style={{ color: 'var(--border)' }}>|</span>
-
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap' }}>
-                <span style={{ color: 'var(--ink-3)' }}>SHOT</span>
-                {lastSwing ? (
-                  <>
-                    <span
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        padding: '1px 6px',
-                        borderRadius: 4,
-                        fontWeight: 700,
-                        fontSize: 10,
-                        color: '#ffffff',
-                        background:
-                          lastSwing.shotType === 'SLICE'
-                            ? '#d97706'
-                            : lastSwing.shotType === 'DROPSHOT'
-                              ? '#059669'
-                              : '#0284c7',
-                      }}
-                    >
-                      {lastSwing.wing === 'FOREHAND' ? 'FH' : 'BH'} {lastSwing.shotType}
-                    </span>
-                    <span style={{ color: 'var(--ink-2)', fontWeight: 400 }}>
-                      {lastSwing.power.toFixed(2)} · {lastSwing.rotation >= 0 ? '+' : ''}
-                      {lastSwing.rotation.toFixed(2)}
-                    </span>
-                  </>
-                ) : (
-                  <span style={{ color: '#a1a1aa' }}>—</span>
-                )}
-              </span>
-
-              <span style={{ color: 'var(--border)' }}>|</span>
-
-              <span style={{ whiteSpace: 'nowrap' }}>
-                <span style={{ color: 'var(--ink-3)' }}>MIX </span>
-                {shotMix.total > 0 ? (
-                  <span style={{ color: 'var(--ink)', fontWeight: 500 }}>
-                    TOP {Math.round((shotMix.topspin / shotMix.total) * 100)}% · SLC{' '}
-                    {Math.round((shotMix.slice / shotMix.total) * 100)}% · DRP{' '}
-                    {Math.round((shotMix.dropshot / shotMix.total) * 100)}%{' '}
-                    <span style={{ color: 'var(--ink-3)', fontWeight: 400 }}>
-                      (FH {Math.round((shotMix.fh / shotMix.total) * 100)}%)
-                    </span>
-                  </span>
-                ) : (
-                  <span style={{ color: '#a1a1aa' }}>—</span>
-                )}
-              </span>
-
-              <span style={{ color: 'var(--border)' }}>|</span>
-
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap' }}>
-                <span style={{ color: 'var(--ink-3)' }}>AI</span>
-                {lastAiShot ? (
-                  <>
-                    <span style={{ color: 'var(--ink)', fontWeight: 600 }}>
-                      {lastAiShot.shotType} → {lastAiShot.lands}
-                    </span>
-                    {lastAiShot.byRule && (
-                      <span
-                        style={{
-                          padding: '1px 5px',
-                          borderRadius: 3,
-                          background: '#141413',
-                          color: '#ffffff',
-                          fontSize: 9.5,
-                          fontWeight: 600,
-                        }}
-                      >
-                        RULE
-                      </span>
-                    )}
-                  </>
-                ) : (
-                  <span style={{ color: '#a1a1aa' }}>—</span>
-                )}
-              </span>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--ink-3)', flexShrink: 0, whiteSpace: 'nowrap' }}>
-              <span>SPACE Swing</span>
-              <span>·</span>
-              <span>P Pause</span>
-              <span>·</span>
-              <span>⇧R Restart</span>
-              <span>·</span>
-              <span>R Zero</span>
-              <span>·</span>
-              <span>F Cinema</span>
-            </div>
-          </footer>
-          )}
         </main>
 
         {/* Right slot: populated by <npc-panel side="right" match={matchId} paused?> */}

@@ -3,28 +3,46 @@ import { Component, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Client } from '../../../agents/sdk/js/client.js';
 import driftSetup from '../../../agents/examples/neon-drift/setup.json';
 import orbSetup from '../../../agents/examples/orb-rush/setup.json';
+import stackSetup from '../../../agents/examples/sky-stack/setup.json';
+import runSetup from '../../../agents/examples/dash-run/setup.json';
+import { activeCampaign, isPreview } from '../account/campaigns';
+import { HEAT_SECONDS, RunHeat, StackHeat } from '../engine/Skyline';
+import { RunStage, StackStage } from './SkylineStages';
 import { agentSocketUrl, ensureGuest, withSession } from '../account/WhopAccount';
-import { DriftHeat, OrbHeat, ORB_SECONDS, ORB_TARGET, TRACK_LENGTH, zone, type Controls, type Pace, type Route, type Zone } from '../engine/ThreeArcade';
-import { TopBar } from '../ui/TopBar';
+import { DriftHeat, OrbHeat, ORB_SECONDS, ORB_TARGET, SECTOR_LENGTH, TRACK_LENGTH, zone, type Controls, type Pace, type Route, type Zone } from '../engine/ThreeArcade';
+import { MatchLayout } from '../ui/MatchLayout';
+import { MaterialReflections } from '../scene/MaterialReflections';
+import { GameHud } from '../ui/GameHud';
+import { confirmBonus, SponsorLink, SponsorStrip } from '../ui/Sponsor';
 import { difficultyFactor, type CustomGame } from '../engine/CustomGame';
 import { DriftStage, OrbStage } from './Stages';
 
 const definitions = {
+  'sky-stack': {
+    setup: stackSetup, title: 'Sky Stack', decision: 'pace', moment: 'Floor',
+    instructions: 'Time each floor to land on the tower. Perfect drops score double. Beat the rival in 20 seconds.',
+    controls: 'Tap the tower or press Space to drop',
+  },
+  'dash-run': {
+    setup: runSetup, title: 'Dash Run', decision: 'pace', moment: 'Token',
+    instructions: 'Collect the most tokens in 20 seconds. Jump over the red hurdles.',
+    controls: '← → or A D to switch lanes · Space or ↑ to jump',
+  },
   'neon-drift': {
-    setup: driftSetup, title: 'Neon Drift', category: '3D Racing', decision: 'pace',
-    instructions: 'Steer around red barriers and ride the green boost pads. The kart accelerates on its own.',
+    setup: driftSetup, title: 'Neon Drift', moment: 'Boost', decision: 'pace',
+    instructions: 'Race through the city, across the viaduct and into the hills. Steer around barriers and line up the green boost pads.',
     controls: '← → or A D to steer · ↓ or S to brake',
   },
   'orb-rush': {
-    setup: orbSetup, title: 'Orb Rush', category: '3D Action', decision: 'route',
+    setup: orbSetup, title: 'Orb Rush', moment: 'Crystal collected', decision: 'route',
     instructions: 'Fly into the glowing crystals. First to five wins, or grab the most before time runs out.',
     controls: 'Arrow keys or WASD to move',
   },
 } as const;
 
 export type ThreeGame = keyof typeof definitions;
-type Heat = DriftHeat | OrbHeat;
-type Phase = 'ready' | 'playing' | 'result';
+type Heat = DriftHeat | OrbHeat | StackHeat | RunHeat;
+type Phase = 'ready' | 'playing' | 'paused' | 'result';
 type Connection = 'Connecting' | 'Connected' | 'Local play';
 const emptyControls = (): Controls => ({ left: false, right: false, up: false, down: false });
 const keys: Record<string, keyof Controls> = {
@@ -41,23 +59,30 @@ class GraphicsBoundary extends Component<{ children: ReactNode }, { unavailable:
 }
 
 function FrameClock({ step }: { step: (delta: number) => void }) {
-  useFrame((_, delta) => step(Math.min(delta, 1 / 30)));
+  useFrame((_, delta) => step(delta));
   return null;
 }
 
 function createHeat(game: ThreeGame, round: number, custom?: CustomGame, approach?: string): Heat {
-  const factor = custom ? difficultyFactor[custom.difficulty] : 1;
+  const factor = difficultyFactor[custom?.difficulty ?? activeCampaign()?.difficulty ?? 'standard'];
+  const pace = (approach ?? 'balanced') as Pace;
+  if (game === 'sky-stack') return new StackHeat(round, pace, factor);
+  if (game === 'dash-run') return new RunHeat(round, pace, factor);
   return game === 'neon-drift'
-    ? new DriftHeat(round, (approach ?? 'balanced') as Pace, factor)
+    ? new DriftHeat(round, pace, factor)
     : new OrbHeat(round, (approach ?? 'nearest') as Route, factor);
 }
 
 function hud(heat: Heat) {
+  if (heat.kind === 'sky-stack' || heat.kind === 'dash-run') {
+    return { player: String(heat.playerScore), rival: String(heat.rivalScore),
+      middle: `${Math.ceil(HEAT_SECONDS - heat.seconds)}s`, detail: heat.effect };
+  }
   if (heat.kind === 'neon-drift') {
     return {
       player: `${Math.min(100, Math.floor(heat.distance / TRACK_LENGTH * 100))}%`,
       rival: `${Math.min(100, Math.floor(heat.rivalDistance / TRACK_LENGTH * 100))}%`,
-      middle: `${Math.round(heat.speed * 6.4)} km/h`,
+      middle: `${Math.round(heat.speed * 3.6)} km/h`,
       detail: heat.effect === 'boost' ? 'BOOST' : heat.effect === 'hit' ? 'BARRIER HIT' : '',
     };
   }
@@ -67,30 +92,43 @@ function hud(heat: Heat) {
 
 export function ThreeMatch({ game, custom }: { game: ThreeGame; custom?: CustomGame }) {
   const details = definitions[game];
-  const title = custom?.title ?? details.title;
+  const campaign = activeCampaign();
+  const title = custom?.title || campaign?.gameTitle || details.title;
+  const item = campaign?.item || details.moment;
   const total = custom?.rounds ?? details.setup.plan.rounds;
   const race = game === 'neon-drift';
-  const options = race ? Object.keys(driftSetup.npcs.rival.decisions.pace.options) : Object.keys(orbSetup.npcs.rival.decisions.route.options);
+  const options = details.decision === 'pace' ? Object.keys(driftSetup.npcs.rival.decisions.pace.options) : Object.keys(orbSetup.npcs.rival.decisions.route.options);
   const input = useRef(emptyControls());
   const lastZone = useRef<Zone | 'none'>('none');
   const agent = useRef<Client | null>(null);
   const [match, setMatch] = useState(0);
+  const [matchId, setMatchId] = useState('');
   const [heat, setHeat] = useState<Heat>(() => createHeat(game, 1, custom));
   const [phase, setPhase] = useState<Phase>('ready');
-  const [connection, setConnection] = useState<Connection>(custom ? 'Local play' : 'Connecting');
+  const offline = Boolean(custom || isPreview());
+  const [connection, setConnection] = useState<Connection>(offline ? 'Local play' : 'Connecting');
   const [score, setScore] = useState({ player: 0, rival: 0 });
   const [live, setLive] = useState(() => hud(heat));
   const [rivalNote, setRivalNote] = useState('');
   const nextPaint = useRef(0);
   const resultSent = useRef(false);
   const lastRound = heat.round >= total;
+  const timed = heat instanceof RunHeat || heat instanceof StackHeat;
+  const showHeat = timed && (phase === 'playing' || phase === 'paused');
 
   useEffect(() => {
-    if (custom) return;
+    if (offline) return;
     let active = true;
-    const session = new Client({ ...details.setup, match_id: `${game}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` }, {
+    const id = `${game}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const session = new Client({ ...details.setup, match_id: id }, {
       bufferBeforeConnect: true,
-      onMessage: (message) => { if (active && message.type === 'ready') setConnection('Connected'); },
+      onMessage: (message) => {
+        if (active && message.type === 'campaign_reward') confirmBonus(message.points);
+        if (active && message.type === 'ready') {
+          setConnection('Connected');
+          setMatchId(id);
+        }
+      },
     });
     agent.current = session;
     void (async () => {
@@ -106,15 +144,20 @@ export function ThreeMatch({ game, custom }: { game: ThreeGame; custom?: CustomG
       session.close();
       agent.current = null;
     };
-  }, [custom, details.setup, game, match]);
+  }, [offline, details.setup, game, match]);
 
   useEffect(() => {
     if (phase !== 'playing') return;
     const keydown = (event: KeyboardEvent) => {
-      const key = keys[event.key] ?? keys[event.key.toLowerCase()];
+      const key = event.code === 'Space' && (heat instanceof RunHeat || heat instanceof StackHeat)
+        ? 'up' : keys[event.key] ?? keys[event.key.toLowerCase()];
       if (!key || event.altKey || event.ctrlKey || event.metaKey) return;
       event.preventDefault();
-      input.current[key] = true;
+      if (heat instanceof StackHeat) {
+        if (!event.repeat && key === 'up') heat.drop();
+      } else if (heat instanceof RunHeat) {
+        if (!event.repeat) heat.move(key);
+      } else input.current[key] = true;
     };
     const keyup = (event: KeyboardEvent) => {
       const key = keys[event.key] ?? keys[event.key.toLowerCase()];
@@ -130,7 +173,7 @@ export function ThreeMatch({ game, custom }: { game: ThreeGame; custom?: CustomG
       window.removeEventListener('blur', clear);
       clear();
     };
-  }, [phase]);
+  }, [phase, heat]);
 
   const start = (round: number) => {
     const session = agent.current;
@@ -150,12 +193,19 @@ export function ThreeMatch({ game, custom }: { game: ThreeGame; custom?: CustomG
 
   const step = (delta: number) => {
     if (phase !== 'playing' || resultSent.current) return;
-    const event = heat.step(delta, input.current);
-    if (event) {
-      lastZone.current = heat.kind === 'neon-drift' ? zone(heat.x) : zone(heat.player.x);
-      agent.current?.event(event.name, { round: heat.round, by: 'player', data: event.data });
+    // Keep collision checks small while letting lower frame rates cover the same course.
+    const elapsed = Math.min(delta, .12);
+    const steps = Math.max(1, Math.ceil(elapsed * 60));
+    let hadEvent = false;
+    for (let index = 0; index < steps && heat.outcome === null; index++) {
+      const event = heat.step(elapsed / steps, input.current);
+      if (event) {
+        hadEvent = true;
+        lastZone.current = heat.kind === 'orb-rush' ? zone(heat.player.x) : zone(heat.x);
+        agent.current?.event(event.name, { round: heat.round, by: 'player', data: event.data });
+      }
     }
-    if (heat.seconds >= nextPaint.current || heat.outcome !== null) {
+    if (hadEvent || heat.seconds >= nextPaint.current || heat.outcome !== null) {
       nextPaint.current = heat.seconds + .1;
       setLive(hud(heat));
     }
@@ -163,7 +213,7 @@ export function ThreeMatch({ game, custom }: { game: ThreeGame; custom?: CustomG
       resultSent.current = true;
       const next = { player: score.player + Number(heat.outcome === 'player'), rival: score.rival + Number(heat.outcome === 'rival') };
       agent.current?.roundEnd({ round: heat.round, winner: heat.outcome, score: next,
-        how: heat.outcome === 'none' ? 'draw' : race ? 'finish_line' : 'orb_score', brk: false });
+        how: heat.outcome === 'none' ? 'draw' : race ? 'finish_line' : game === 'orb-rush' ? 'orb_score' : 'time_up', brk: false });
       setScore(next);
       setPhase('result');
     }
@@ -173,10 +223,11 @@ export function ThreeMatch({ game, custom }: { game: ThreeGame; custom?: CustomG
     const nextHeat = createHeat(game, 1, custom);
     lastZone.current = 'none';
     setMatch((value) => value + 1);
+    setMatchId('');
     setHeat(nextHeat);
     setLive(hud(nextHeat));
     setScore({ player: 0, rival: 0 });
-    setConnection(custom ? 'Local play' : 'Connecting');
+    setConnection(offline ? 'Local play' : 'Connecting');
     setRivalNote('');
     setPhase('ready');
   };
@@ -184,57 +235,72 @@ export function ThreeMatch({ game, custom }: { game: ThreeGame; custom?: CustomG
   const roundResult = heat.outcome === 'none' ? 'Round tied' : heat.outcome === 'player' ? 'You won the round' : 'Rival won the round';
   const matchResult = score.player === score.rival ? 'Match tied' : score.player > score.rival ? 'You won the match' : 'Rival won the match';
   return (
-    <>
-      <TopBar section={game} />
-      <main className="three-match">
-        <div className="three-heading">
-          <div><span className="eyebrow">{custom ? `Custom game · ${custom.difficulty}` : details.category}</span><h1>{title}</h1></div>
-          <div className="row three-meta"><span className="chip">Round {heat.round} / {total}</span><span className="chip">Rival · {connection}</span></div>
-        </div>
-        <div className="three-viewport" aria-label={`${title} 3D playfield`}>
+    <MatchLayout game={game} matchId={matchId} connection={`Rival · ${connection}`}
+      sponsor={<SponsorStrip connected={connection === 'Connected'} showLink={false}
+        count={heat.kind === 'neon-drift' ? heat.boosts : heat.playerScore}
+        moment={item} />}>
+      <main className="three-viewport" aria-label={`${title} 3D playfield`}>
           <GraphicsBoundary>
             <Canvas camera={{ position: race ? [0, 5.6, 11] : [0, 22, 17], fov: race ? 58 : 52 }} dpr={[1, 1.5]}
+              onPointerDown={() => { if (phase === 'playing' && heat instanceof StackHeat) heat.drop(); }}
               fallback={<p className="graphics-help">3D graphics are unavailable in this browser.</p>}>
+              <MaterialReflections />
               <FrameClock step={step} />
-              {heat.kind === 'neon-drift' ? <DriftStage key={heat.round} heat={heat} /> : <OrbStage key={heat.round} heat={heat} />}
+              {heat.kind === 'neon-drift' ? <DriftStage key={heat.round} heat={heat} />
+                : heat.kind === 'sky-stack' ? <StackStage key={heat.round} heat={heat} />
+                : heat.kind === 'dash-run' ? <RunStage key={heat.round} heat={heat} />
+                : <OrbStage key={heat.round} heat={heat} />}
             </Canvas>
           </GraphicsBoundary>
-          <div className="three-hud">
-            <span className="hud-you">You <strong>{live.player}</strong></span>
+          <GameHud {...(showHeat ? { player: heat.playerScore, rival: heat.rivalScore } : score)}
+            detail={<span>Round {heat.round} / {total}{heat.kind === 'neon-drift' && ` · Sector ${Math.min(3, Math.floor(heat.distance / SECTOR_LENGTH) + 1)} / 3`}{showHeat ? ` · ${live.middle}` : ''}</span>}
+            pause={phase === 'playing' ? () => setPhase('paused') : undefined} />
+          {phase === 'playing' && (race || game === 'orb-rush') && <div className="three-hud">
+            <span className="hud-you"><strong>{live.player}</strong></span>
             <span>{live.middle}</span>
-            <span className="hud-rival">Rival <strong>{live.rival}</strong></span>
-          </div>
-          {live.detail && phase === 'playing' ? <span className="three-effect">{live.detail}</span> : null}
-          {phase !== 'playing' ? (
+            <span className="hud-rival"><strong>{live.rival}</strong></span>
+          </div>}
+          {live.detail && phase === 'playing' ? <span className="three-effect">
+            {campaign && (live.detail.includes('+') || live.detail === 'BOOST') ? `${item} · ${campaign.callout}` : live.detail}
+          </span> : null}
+          {phase === 'paused' ? <div className="game-menu">
+            <strong>Paused</strong>
+            <span>{details.controls}</span>
+            <button className="btn btn-primary" onClick={() => setPhase('playing')}>Resume</button>
+            <button className="btn" onClick={reset}>Restart</button>
+            <a className="btn" href={custom ? '/create' : '/'}>{custom ? 'Game studio' : 'All games'}</a>
+          </div> : phase !== 'playing' ? (
             <div className="three-shade">
               <div className="three-interlude" role="region" aria-label={phase === 'ready' ? 'Start match' : 'Round result'}>
-                <h2>{phase === 'ready' ? `Ready to ${race ? 'race' : 'fly'}?` : lastRound ? matchResult : roundResult}</h2>
-                <p>{phase === 'ready' ? details.instructions : `Match score · You ${score.player} – ${score.rival} Rival`}</p>
+                {phase === 'ready' ? <h1>{title}</h1> : <h2>{lastRound ? matchResult : roundResult}</h2>}
+                {campaign && <p>Sponsored by {campaign.brand} · {campaign.message}</p>}
+                {phase === 'result' && (heat instanceof StackHeat || heat instanceof RunHeat) &&
+                  <strong>{item} score · {heat.playerScore} – {heat.rivalScore}</strong>}
+                <p>{phase === 'ready' ? `${details.instructions} ${details.controls}` : rivalNote}</p>
                 <button className="btn btn-primary btn-lg" type="button" onClick={
                   phase === 'ready' ? () => start(1) : lastRound ? reset : () => start(heat.round + 1)
                 }>{phase === 'ready' ? 'Start match' : lastRound ? 'Play again' : 'Next round'}</button>
+                {phase === 'result' && <SponsorLink />}
               </div>
             </div>
           ) : null}
-        </div>
-        <div className="three-footer">
-          <a className="btn" href={custom ? "/create" : "/"}>{custom ? "Game studio" : "All games"}</a>
-          <span className="muted">{details.controls}</span>
-          <span className="mono">MATCH {score.player} : {score.rival}</span>
-        </div>
-        {phase === 'playing' ? (
+        {phase === 'playing' && !(heat instanceof StackHeat) ? (
           <div className="touch-controls" aria-label="Touch controls">
-            {(['left', 'up', 'down', 'right'] as const).filter((key) => !race || key !== 'up').map((key) => (
+            {(['left', 'up', 'down', 'right'] as const).filter((key) => heat instanceof RunHeat ? key !== 'down' : !race || key !== 'up').map((key) => (
               <button type="button" key={key} className="btn" aria-label={race && key === 'down' ? 'Brake' : key}
-                onPointerDown={(event) => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); input.current[key] = true; }}
+                onPointerDown={(event) => {
+                  event.preventDefault();
+                  if (heat instanceof RunHeat) { heat.move(key); return; }
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  input.current[key] = true;
+                }}
                 onLostPointerCapture={() => { input.current[key] = false; }}>
                 {{ left: '←', right: '→', up: '↑', down: race ? 'BRAKE' : '↓' }[key]}
               </button>
             ))}
           </div>
         ) : null}
-        {rivalNote ? <p className="muted">Rival strategy · {rivalNote}</p> : null}
       </main>
-    </>
+    </MatchLayout>
   );
 }

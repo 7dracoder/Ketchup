@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Client } from '../../../agents/sdk/js/client.js';
 import { agentSocketUrl, ensureGuest, withSession } from '../account/WhopAccount';
-import { TopBar } from '../ui/TopBar';
+import { MatchLayout } from '../ui/MatchLayout';
+import { GameHud } from '../ui/GameHud';
+import { confirmBonus, SponsorLink, SponsorStrip } from '../ui/Sponsor';
 import type { CustomGame } from '../engine/CustomGame';
 import {
   ARCADE, SIGNALS, rivalTile, signalWinner, tilePosition, tileResult,
@@ -18,6 +20,8 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
   const agent = useRef<Client | null>(null);
   const previous = useRef<Signal | Position | 'none'>('none');
   const [match, setMatch] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [matchId, setMatchId] = useState('');
   const [connection, setConnection] = useState<Connection>(custom ? 'local' : 'connecting');
   const [round, setRound] = useState(1);
   const [score, setScore] = useState({ player: 0, rival: 0 });
@@ -34,7 +38,11 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
       bufferBeforeConnect: true,
       onMessage: (message) => {
         if (!active) return;
-        if (message.type === 'ready') setConnection('connected');
+        if (message.type === 'campaign_reward') confirmBonus(message.points);
+        if (message.type === 'ready') {
+          setConnection('connected');
+          setMatchId(setup.match_id);
+        }
         if (message.type === 'error') setRivalNote(message.about || 'The rival could not sync.');
       },
     });
@@ -129,6 +137,7 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
   const next = () => {
     if (complete) {
       setMatch((number) => number + 1);
+      setMatchId('');
       setRound(1);
       setScore({ player: 0, rival: 0 });
       setConnection(custom ? 'local' : 'connecting');
@@ -143,28 +152,31 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
   };
 
   return (
-    <>
-      <TopBar section={game} />
-      <main className="page arcade-match">
-        <section className="card stack arcade-board">
-          <div className="row between">
-            <span className="eyebrow">{custom ? `Custom game · ${custom.difficulty}` : details.category}</span>
-            <span className="chip" role="status">
-              {connection === 'connected' ? 'Rival connected' : connection === 'local' ? 'Local play' : 'Connecting rival…'}
-            </span>
-          </div>
+    <MatchLayout game={game} matchId={matchId}
+      connection={connection === 'connected' ? 'Rival connected' : connection === 'local' ? 'Local play' : 'Connecting rival…'}
+      sponsor={<SponsorStrip connected={connection === 'connected'} showLink={false}
+        count={signals ? 1 : board.filter(mark => mark === 'player').length}
+        moment={game === 'tile-tactics' ? 'Tile placed' : signals ? `${signalNames[signals.player]} played` : 'Signal played'} />}>
+      <main className="arcade-match" style={{ '--game-art': `url(/art/${game}.webp)` } as React.CSSProperties}>
+        <GameHud {...score} detail={`Round ${round} of ${total}`} pause={() => setPaused(!paused)} paused={paused} />
+        {paused ? <div className="game-menu">
+          <strong>Paused</strong>
+          <span>{details.rules}</span>
+          <button className="btn btn-primary" onClick={() => setPaused(false)}>Resume play</button>
+          <a href={custom ? '/create' : '/'} className="btn">{custom ? 'Game studio' : 'All games'}</a>
+        </div> : <section className="stack arcade-board">
           <h1>{custom?.title ?? details.title}</h1>
           <p className="muted arcade-rules">{details.rules}</p>
-          <div className="row between arcade-score" aria-label="Score">
-            <strong>You {score.player}</strong>
-            <span>Round {round} of {total}</span>
-            <strong>Rival {score.rival}</strong>
-          </div>
           {game === 'signal-duel' ? (
             <div className="signal-options">
               {SIGNALS.map((signal) => (
                 <button key={signal} type="button" className="btn arcade-move" disabled={result !== null}
                   onClick={() => playSignal(signal)} aria-pressed={signals?.player === signal}>
+                  <svg aria-hidden="true" viewBox="0 0 64 64" fill="none" stroke="currentColor" strokeWidth="5" strokeLinejoin="round" strokeLinecap="round">
+                    {signal === 'flare' ? <path d="M36 5 12 36h17l-2 23 25-33H35z" />
+                      : signal === 'shield' ? <path d="M32 6 10 14v16q0 17 22 28 22-11 22-28V14z M22 31l7 7 14-15" />
+                      : <path d="M6 30v4m9-13v22m9-30v38m9-45v52m9-43v34m9-28v22m8-13v4" />}
+                  </svg>
                   {signalNames[signal]}
                 </button>
               ))}
@@ -172,7 +184,7 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
           ) : (
             <div className="tile-grid" aria-label="Tile board">
               {board.map((mark, index) => (
-                <button key={index} type="button" className="btn arcade-move" aria-label={`Tile ${index + 1}${mark ? `, ${mark === 'player' ? 'X' : 'O'}` : ''}`}
+                <button key={index} type="button" className="btn arcade-move" data-mark={mark} aria-label={`Tile ${index + 1}${mark ? `, ${mark === 'player' ? 'X' : 'O'}` : ''}`}
                   disabled={mark !== null || result !== null} onClick={() => playTile(index)}>
                   {mark === 'player' ? 'X' : mark === 'rival' ? 'O' : ''}
                 </button>
@@ -184,13 +196,11 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
             {result !== null ? <strong>{result === 'none' ? 'Draw.' : result === 'player' ? 'You won the round.' : 'The rival won the round.'}</strong> : null}
             {complete ? <strong>{score.player === score.rival ? 'Match drawn.' : score.player > score.rival ? 'You won the match!' : 'The rival won the match.'}</strong> : null}
             {rivalNote ? <span className="muted">Rival strategy · {rivalNote}</span> : null}
+            {result !== null && <SponsorLink />}
           </div>
-          <div className="row between">
-            <a href={custom ? "/create" : "/"} className="btn">{custom ? "Game studio" : "All games"}</a>
-            {result !== null ? <button className="btn btn-primary" type="button" onClick={next}>{complete ? 'Play again' : 'Next round'}</button> : null}
-          </div>
-        </section>
+          {result !== null && <button className="btn btn-primary" type="button" onClick={next}>{complete ? 'Play again' : 'Next round'}</button>}
+        </section>}
       </main>
-    </>
+    </MatchLayout>
   );
 }

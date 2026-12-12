@@ -44,6 +44,7 @@ COMPANY_ID = os.environ.get("WHOP_COMPANY_ID", "")
 WEBHOOK_SECRET = os.environ.get("WHOP_WEBHOOK_SECRET", "")
 VARIANT_ID = os.environ.get("WHOP_VARIANT_ID", "")
 PRICE = float(os.environ.get("PRO_PRICE", "4.99"))
+SPONSOR_PRICE = float(os.environ.get("SPONSOR_PRICE", "49.00"))
 TITLE = os.environ.get("PRO_TITLE", "Ketchup Rival Pass")
 TOLERANCE_SECONDS = 300
 
@@ -132,12 +133,27 @@ async def create_checkout(user_id: str, redirect_url: str, *, client: httpx.Asyn
     """Create a hosted checkout for this player and return the URL to send them to."""
     if not enabled():
         raise BillingError("Upgrades aren't set up on this server.")
+    return await _hosted(checkout_body(user_id, redirect_url), client)
+
+
+async def campaign_checkout(checkout: str, redirect_url: str, *, client: httpx.AsyncClient | None = None) -> str:
+    if not enabled() or not WEBHOOK_SECRET or not (0 < SPONSOR_PRICE < float("inf")):
+        raise BillingError("Campaign billing isn't configured.")
+    return await _hosted({
+        "account_id": COMPANY_ID, "mode": "payment", "redirect_url": redirect_url,
+        "metadata": {"kind": "campaign", "campaign_checkout": checkout},
+        "variant": {"account_id": COMPANY_ID, "currency": "usd", "initial_price": SPONSOR_PRICE,
+                    "billing_type": "one_time", "title": "Ketchup sponsored campaign"},
+    }, client)
+
+
+async def _hosted(body: dict[str, Any], client: httpx.AsyncClient | None) -> str:
     owns = client is None
     client = client or httpx.AsyncClient(timeout=15.0)
     try:
         reply = await client.post(
             f"{API_BASE}/checkout_configurations",
-            json=checkout_body(user_id, redirect_url),
+            json=body,
             headers={"Authorization": f"Bearer {API_KEY}", "Accept": "application/json"},
         )
     except Exception as problem:
@@ -209,12 +225,34 @@ def _find_user_id(node: Any, depth: int = 0) -> str | None:
     return None
 
 
-def handle(event: dict[str, Any], entitlements: Entitlements) -> dict[str, Any]:
+def _campaign_metadata(node, depth=0):
+    if not isinstance(node, dict) or depth > 4:
+        return None
+    meta = node.get("metadata")
+    if isinstance(meta, dict) and (meta.get("kind") == "campaign" or "campaign_checkout" in meta):
+        return meta
+    for value in node.values():
+        if found := _campaign_metadata(value, depth + 1):
+            return found
+    return None
+
+
+def handle(event: dict[str, Any], entitlements: Entitlements, sponsors=None) -> dict[str, Any]:
     """Apply one verified event. Returns what happened, for the response and the log."""
     kind = event.get("type")
     data = event.get("data") if isinstance(event.get("data"), dict) else {}
     if kind != "payment.succeeded":
         return {"handled": False, "type": kind}
+    if meta := _campaign_metadata(data):
+        checkout, payment = meta.get("campaign_checkout"), data.get("id")
+        try:
+            amount = float(data.get("subtotal", data.get("total")))
+        except (TypeError, ValueError, OverflowError):
+            return {"handled": False}
+        if (not sponsors or not isinstance(checkout, str) or not checkout or not isinstance(payment, str)
+                or not payment or str(data.get("currency")).lower() != "usd" or amount != SPONSOR_PRICE):
+            return {"handled": False}
+        return sponsors.paid(checkout, payment)
     user_id = _find_user_id(data)
     if not user_id:
         print(f"[billing] payment.succeeded {data.get('id')} has no metadata.user_id; nothing unlocked.")

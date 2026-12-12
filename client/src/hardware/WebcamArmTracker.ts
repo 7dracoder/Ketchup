@@ -1,4 +1,9 @@
+/// <reference types="vite/client" />
 import { FilesetResolver, PoseLandmarker, type NormalizedLandmark } from '@mediapipe/tasks-vision';
+import simdLoader from '@mediapipe/tasks-vision/vision_wasm_internal.js?url';
+import simdBinary from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?url';
+import plainLoader from '@mediapipe/tasks-vision/vision_wasm_nosimd_internal.js?url';
+import plainBinary from '@mediapipe/tasks-vision/vision_wasm_nosimd_internal.wasm?url';
 import type { ArmZone, StrokeWing, WebcamArmState } from '@shared/contracts';
 import { OneEuroFilter } from './OneEuroFilter';
 import { TennisSwingDetector, type DetectedWebcamSwing } from './TennisSwingDetector';
@@ -7,9 +12,8 @@ export type { DetectedWebcamSwing } from './TennisSwingDetector';
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
-const MEDIAPIPE_WASM_ROOT = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304/wasm';
-const POSE_MODEL_URL =
-  'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+// MediaPipe pose_landmarker_lite/float16/1, served alongside the installed runtime.
+const POSE_MODEL_URL = '/models/pose_landmarker_lite.task';
 
 const INFER_W = 256;
 const INFER_H = 192;
@@ -495,6 +499,7 @@ export class WebcamArmTracker {
     };
 
     try {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('Open on localhost or HTTPS to use the camera.');
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: 'user',
@@ -531,9 +536,38 @@ export class WebcamArmTracker {
       video.playsInline = true;
       video.muted = true;
       video.srcObject = stream;
+      this.stream = stream;
+      this.videoEl = video;
+      stream.getVideoTracks()[0].addEventListener('ended', () => {
+        if (epoch !== this.startEpoch) return;
+        this.stop();
+        this.snapshot.status = 'error';
+        this.snapshot.error = 'Camera disconnected. Click CAM to retry.';
+        this.emitStatus();
+      }, { once: true });
       await video.play();
       if (abortIfStale()) return false;
 
+      this.lastVideoTime = -1;
+      this.running = true;
+      this.snapshot.status = 'running';
+      this.emitStatus();
+      void this.startPose(epoch);
+      return true;
+    } catch (err) {
+      if (abortIfStale()) return false;
+      this.stop();
+      this.snapshot.status = 'error';
+      this.snapshot.error = err instanceof DOMException && err.name === 'NotAllowedError'
+        ? 'Allow camera access in your browser and system settings, then click CAM.'
+        : err instanceof Error ? err.message : 'Camera unavailable. Click CAM to retry.';
+      this.emitStatus();
+      return false;
+    }
+  }
+
+  private async startPose(epoch: number) {
+    try {
       if (!this.inferCanvas) {
         this.inferCanvas = document.createElement('canvas');
         this.inferCanvas.width = INFER_W;
@@ -542,74 +576,32 @@ export class WebcamArmTracker {
       }
 
       if (!this.landmarker) {
-        const vision = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_ROOT);
-        if (abortIfStale()) return false;
-        let createdLandmarker: PoseLandmarker;
-        try {
-          createdLandmarker = await PoseLandmarker.createFromOptions(vision, {
-            baseOptions: {
-              modelAssetPath: POSE_MODEL_URL,
-              delegate: 'GPU',
-            },
-            runningMode: 'VIDEO',
-            numPoses: 1,
-            minPoseDetectionConfidence: 0.35,
-            minPosePresenceConfidence: 0.35,
-            minTrackingConfidence: 0.3,
-          });
-        } catch {
-          createdLandmarker = await PoseLandmarker.createFromOptions(vision, {
-            baseOptions: {
-              modelAssetPath: POSE_MODEL_URL,
-              delegate: 'CPU',
-            },
-            runningMode: 'VIDEO',
-            numPoses: 1,
-            minPoseDetectionConfidence: 0.35,
-            minPosePresenceConfidence: 0.35,
-            minTrackingConfidence: 0.3,
-          });
-        }
-        if (abortIfStale()) {
+        const vision = await FilesetResolver.isSimdSupported()
+          ? { wasmLoaderPath: simdLoader, wasmBinaryPath: simdBinary }
+          : { wasmLoaderPath: plainLoader, wasmBinaryPath: plainBinary };
+        if (epoch !== this.startEpoch) return;
+        const create = (delegate: 'GPU' | 'CPU') => PoseLandmarker.createFromOptions(vision, {
+          baseOptions: { modelAssetPath: POSE_MODEL_URL, delegate },
+          runningMode: 'VIDEO',
+          numPoses: 1,
+          minPoseDetectionConfidence: 0.35,
+          minPosePresenceConfidence: 0.35,
+          minTrackingConfidence: 0.3,
+        });
+        const createdLandmarker = await create('GPU').catch(() => epoch === this.startEpoch ? create('CPU') : null);
+        if (!createdLandmarker) return;
+        if (epoch !== this.startEpoch) {
           createdLandmarker.close();
-          return false;
+          return;
         }
         this.landmarker = createdLandmarker;
       }
 
-      if (abortIfStale()) return false;
-
-      // Replace any prior stream/loop cleanly
-      if (this.rafId !== null) {
-        cancelAnimationFrame(this.rafId);
-        this.rafId = null;
-      }
-      if (this.stream && this.stream !== stream) {
-        for (const track of this.stream.getTracks()) track.stop();
-      }
-      this.stream = stream;
-      this.videoEl = video;
-      this.lastVideoTime = -1;
-      this.running = true;
-      this.snapshot.status = 'running';
-      this.emitStatus();
       this.loop();
-      return true;
-    } catch (err) {
-      if (abortIfStale()) return false;
-      if (acquiredStream) {
-        for (const track of acquiredStream.getTracks()) track.stop();
-      }
-      if (createdHiddenVideo) {
-        createdHiddenVideo.srcObject = null;
-        createdHiddenVideo.remove();
-      }
-      const message = err instanceof Error ? err.message : String(err);
-      this.snapshot.status = 'error';
-      this.snapshot.error = message;
-      this.snapshot.arm.active = false;
+    } catch {
+      if (epoch !== this.startEpoch) return;
+      this.snapshot.error = 'Video only. Pose tracking unavailable.';
       this.emitStatus();
-      return false;
     }
   }
 
@@ -642,6 +634,8 @@ export class WebcamArmTracker {
     this.armYFilter.reset();
     this.snapshot.arm.active = false;
     this.snapshot.status = 'idle';
+    this.snapshot.error = null;
+    this.snapshot.fps = 0;
     this.snapshot.landmarks = null;
     this.emitStatus();
   }
