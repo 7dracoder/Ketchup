@@ -1,8 +1,8 @@
 // The bar across the top of the home screen.
 import React from 'react';
-import { AccountBadge } from '../account/AccountBadge';
+import { PlayerNav } from './PlayerNav';
 
-export type Section = 'home' | 'tennis' | 'signal-duel' | 'tile-tactics' | 'neon-drift' | 'orb-rush';
+export type Section = 'home' | 'tennis' | 'signal-duel' | 'tile-tactics' | 'neon-drift' | 'orb-rush' | 'profile' | 'create';
 
 const LINKS: { id: Section; href: string; label: string }[] = [
   { id: 'neon-drift', href: '/neon-drift', label: 'Neon Drift' },
@@ -34,7 +34,7 @@ export function TopBar({ section, right }: { section: Section; right?: React.Rea
       </div>
       <div className="row">
         {right}
-        <AccountBadge />
+        <PlayerNav profile={section === 'profile'} creating={section === 'create'} />
       </div>
     </header>
   );

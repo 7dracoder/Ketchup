@@ -1,0 +1,78 @@
+export const TEMPLATES = ['neon-drift', 'orb-rush', 'signal-duel', 'tile-tactics'] as const;
+export const DIFFICULTIES = ['relaxed', 'standard', 'expert'] as const;
+
+export type Template = (typeof TEMPLATES)[number];
+export type Difficulty = (typeof DIFFICULTIES)[number];
+
+export interface CustomGame {
+  version: 1;
+  template: Template;
+  title: string;
+  rounds: number;
+  difficulty: Difficulty;
+}
+
+const MAX_TITLE = 44;
+const MAX_SAVED = 24;
+const STORAGE_KEY = 'ketchup_created_games_v1';
+
+export const difficultyFactor: Record<Difficulty, number> = {
+  relaxed: .77,
+  standard: 1,
+  expert: 1.18,
+};
+
+export function gameNameKey(name: string): string {
+  return name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+export function parseCustomGame(value: unknown): CustomGame | undefined {
+  if (!value || typeof value !== 'object') return;
+  const { version, template, title, rounds, difficulty } = value as Partial<CustomGame>;
+  if (version !== 1 || !TEMPLATES.includes(template as Template) || !DIFFICULTIES.includes(difficulty as Difficulty)) return;
+  if (typeof title !== 'string' || typeof rounds !== 'number' || !Number.isInteger(rounds) || rounds < 1 || rounds > 9) return;
+  const clean = title.replace(/[\p{Cc}\p{Cf}]/gu, '').trim();
+  if (!gameNameKey(clean) || clean.length > MAX_TITLE) return;
+  return { version, template: template as Template, title: clean, rounds, difficulty: difficulty as Difficulty };
+}
+
+export function customGameLink(game: CustomGame): string {
+  return `/${game.template}?${new URLSearchParams({ custom: JSON.stringify(game) })}`;
+}
+
+export function readCustomGame(search: string, template: Template): CustomGame | undefined {
+  const raw = new URLSearchParams(search).get('custom');
+  if (!raw || raw.length > 512) return;
+  try {
+    const game = parseCustomGame(JSON.parse(raw));
+    if (game?.template === template) return game;
+  } catch {
+    // An invalid link opens the original game.
+  }
+}
+
+export function savedGames(): CustomGame[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY) ?? '[]';
+    if (raw.length > 24_000) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.slice(0, MAX_SAVED).flatMap((item) => {
+      const game = parseCustomGame(item);
+      return game ? [game] : [];
+    });
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomGame(game: CustomGame): boolean {
+  try {
+    const others = savedGames().filter((item) => gameNameKey(item.title) !== gameNameKey(game.title));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify([game, ...others].slice(0, MAX_SAVED)));
+    return true;
+  } catch {
+    return false;
+  }
+}

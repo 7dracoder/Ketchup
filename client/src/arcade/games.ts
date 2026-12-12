@@ -35,9 +35,9 @@ export function tilePosition(index: number): Position {
   return index % 2 === 0 ? 'corner' : 'edge';
 }
 
-export function rivalTile(board: Board, choose: (legal: Position[]) => Position): number {
+export function rivalTile(board: Board, choose: (legal: Position[]) => Position, block = true): number {
   const open = board.flatMap((mark, index) => mark === null ? [index] : []);
-  for (const side of ['rival', 'player'] as const) {
+  for (const side of block ? ['rival', 'player'] as const : ['rival'] as const) {
     const index = open.find((square) => {
       const candidate = [...board];
       candidate[square] = side;

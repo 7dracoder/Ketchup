@@ -33,7 +33,7 @@ Whop provides hosted Rival Pass checkout and optional sign-in. Rival Pass keeps 
 
 | Address | What it is |
 | --- | --- |
-| `GET /auth/whop/login?return_to=<game page>` | Starts Sign in with Whop (OAuth 2.1 + PKCE). |
+| `POST /auth/whop/login` | Starts Sign in with Whop (OAuth 2.1 + PKCE) from the player page. The form can carry a guest session to preserve guest progress. A browser cookie binds the callback to the sign-in attempt. |
 | `GET /auth/whop/callback` | Whop sends the player back here. The server signs them in and redirects to the game page with `#whop_session=<token>`. |
 | `POST /auth/guest` | A new guest account token. The client asks for one automatically on a first visit. |
 | `POST /billing/checkout` | Bearer token. Creates a Whop checkout for Pro with the player's id in `metadata.user_id` and returns `purchase_url`. Whop sends them back to the game with `?upgraded=1`. |

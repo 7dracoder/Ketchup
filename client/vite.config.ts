@@ -19,7 +19,7 @@ function hardwareAndMultiPagePlugin(): Plugin {
           const pages: Record<string, string> = {
             match: 'match', '3d': 'match', hardware: 'hardware',
             'signal-duel': 'signal-duel', 'tile-tactics': 'tile-tactics',
-            'neon-drift': 'neon-drift', 'orb-rush': 'orb-rush',
+            'neon-drift': 'neon-drift', 'orb-rush': 'orb-rush', profile: 'profile', create: 'create',
           };
           const page = pages[cleanPath.replace(/^\/|\/$/g, '')];
           if (page) {
@@ -73,6 +73,8 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: path.resolve(__dirname, 'index.html'),
+        profile: path.resolve(__dirname, 'profile.html'),
+        create: path.resolve(__dirname, 'create.html'),
         match: path.resolve(__dirname, 'match.html'),
         hardware: path.resolve(__dirname, 'hardware.html'),
         signalDuel: path.resolve(__dirname, 'signal-duel.html'),

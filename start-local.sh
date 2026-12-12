@@ -26,6 +26,8 @@ cd ..
 
 echo
 echo "  Ketchup      http://localhost:5173/"
+echo "  Profile      http://localhost:5173/profile"
+echo "  Create game  http://localhost:5173/create"
 echo "  Tennis       http://localhost:5173/match"
 echo "  Signal Duel  http://localhost:5173/signal-duel"
 echo "  Tile Tactics http://localhost:5173/tile-tactics"

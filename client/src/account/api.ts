@@ -1,4 +1,4 @@
-// Typed calls to the agent server's lobby endpoints.
+// Typed calls to the agent server's player profile endpoints.
 import { agentHttpBase, getSessionToken, tzOffset, type AccountInfo } from './WhopAccount';
 
 export interface Goal {
@@ -67,7 +67,7 @@ export interface Reward {
   why_not: string | null;
 }
 
-export interface LobbyData {
+export interface ProfileData {
   account: AccountInfo;
   progress: Progress | null;
   rivals: Record<string, Rival>;
@@ -83,12 +83,12 @@ function headers(json = false): Record<string, string> {
   return h;
 }
 
-export async function fetchLobby(): Promise<LobbyData | null> {
+export async function fetchProfile(): Promise<ProfileData | null> {
   const base = agentHttpBase();
   if (!base) return null;
   try {
     const res = await fetch(`${base}/me/progress?tz=${tzOffset()}`, { headers: headers() });
-    return res.ok ? ((await res.json()) as LobbyData) : null;
+    return res.ok ? ((await res.json()) as ProfileData) : null;
   } catch {
     return null;
   }

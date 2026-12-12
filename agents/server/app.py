@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from html import escape
+from urllib.parse import parse_qs, urlparse
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -153,11 +154,34 @@ def create_app(
             return header[7:].strip()
         return request.query_params.get("session")
 
-    @app.get("/auth/whop/login")
-    async def whop_login(return_to: str | None = None, guest: str | None = None):
+    oauth_cookie = "ketchup_whop_state"
+
+    def begin_whop_login(return_to: str | None, guest: str | None) -> RedirectResponse | JSONResponse:
         if not whop.enabled():
             return JSONResponse({"error": "Sign-in is not set up on this server."}, status_code=404)
-        return RedirectResponse(whop.authorize_url(return_to, guest), status_code=302)
+        url = whop.authorize_url(return_to, guest)
+        state = parse_qs(urlparse(url).query)["state"][0]
+        response = RedirectResponse(url, status_code=303, headers={"Cache-Control": "no-store"})
+        response.set_cookie(
+            oauth_cookie, state, max_age=whop.PENDING_SECONDS, path="/auth/whop",
+            secure=urlparse(whop.REDIRECT_URI).scheme == "https", httponly=True, samesite="lax",
+        )
+        return response
+
+    @app.get("/auth/whop/login", response_model=None)
+    async def whop_login(return_to: str | None = None, guest: str | None = None):
+        return begin_whop_login(return_to, guest)
+
+    @app.post("/auth/whop/login", response_model=None)
+    async def whop_login_with_guest(request: Request):
+        origin = request.headers.get("origin")
+        if origin and origin not in whop.APP_ORIGINS:
+            return JSONResponse({"error": "Sign-in must start from Ketchup."}, status_code=403)
+        body = await request.body()
+        if len(body) > 8192 or not request.headers.get("content-type", "").startswith("application/x-www-form-urlencoded"):
+            return JSONResponse({"error": "Invalid sign-in request."}, status_code=400)
+        form = parse_qs(body.decode("utf-8", errors="replace"))
+        return begin_whop_login(form.get("return_to", [None])[0], form.get("guest", [None])[0])
 
     @app.post("/auth/guest")
     async def guest() -> JSONResponse:
@@ -166,10 +190,12 @@ def create_app(
         return JSONResponse({"token": whop.guest_token()})
 
     @app.get("/auth/whop/callback")
-    async def whop_callback(code: str | None = None, state: str | None = None, error: str | None = None):
+    async def whop_callback(request: Request, code: str | None = None, state: str | None = None, error: str | None = None):
         back = whop.safe_return_to(None)
         if error or not code or not state:
             return _sign_in_problem(f"Sign-in was cancelled or failed ({error or 'no code'}).", back)
+        if request.cookies.get(oauth_cookie) != state:
+            return _sign_in_problem("Start sign-in from this browser and try again.", back)
         try:
             token, back, guest_id, user_id = await whop.finish_sign_in(code, state)
             carry_over(guest_id, user_id)
@@ -179,7 +205,10 @@ def create_app(
             print(f"[whop] Sign-in failed: {type(problem).__name__}")
             return _sign_in_problem("Sign-in failed. Try again in a moment.", back)
         # The token rides in the fragment, which browsers never send to a server or put in logs.
-        return RedirectResponse(f"{back.split('#')[0]}#whop_session={token}", status_code=302)
+        response = RedirectResponse(f"{back.split('#')[0]}#whop_session={token}", status_code=302,
+                                    headers={"Cache-Control": "no-store"})
+        response.delete_cookie(oauth_cookie, path="/auth/whop")
+        return response
 
     # ------------------------------------------------------------ the paid plan (Whop checkout + webhook)
 

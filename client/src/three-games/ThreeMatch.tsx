@@ -6,6 +6,7 @@ import orbSetup from '../../../agents/examples/orb-rush/setup.json';
 import { agentSocketUrl, ensureGuest, withSession } from '../account/WhopAccount';
 import { DriftHeat, OrbHeat, ORB_SECONDS, ORB_TARGET, TRACK_LENGTH, zone, type Controls, type Pace, type Route, type Zone } from '../engine/ThreeArcade';
 import { TopBar } from '../ui/TopBar';
+import { difficultyFactor, type CustomGame } from '../engine/CustomGame';
 import { DriftStage, OrbStage } from './Stages';
 
 const definitions = {
@@ -44,10 +45,11 @@ function FrameClock({ step }: { step: (delta: number) => void }) {
   return null;
 }
 
-function createHeat(game: ThreeGame, round: number, approach?: string): Heat {
+function createHeat(game: ThreeGame, round: number, custom?: CustomGame, approach?: string): Heat {
+  const factor = custom ? difficultyFactor[custom.difficulty] : 1;
   return game === 'neon-drift'
-    ? new DriftHeat(round, (approach ?? 'balanced') as Pace)
-    : new OrbHeat(round, (approach ?? 'nearest') as Route);
+    ? new DriftHeat(round, (approach ?? 'balanced') as Pace, factor)
+    : new OrbHeat(round, (approach ?? 'nearest') as Route, factor);
 }
 
 function hud(heat: Heat) {
@@ -63,25 +65,28 @@ function hud(heat: Heat) {
     middle: `${Math.max(0, Math.ceil(ORB_SECONDS - heat.seconds))}s`, detail: '' };
 }
 
-export function ThreeMatch({ game }: { game: ThreeGame }) {
+export function ThreeMatch({ game, custom }: { game: ThreeGame; custom?: CustomGame }) {
   const details = definitions[game];
+  const title = custom?.title ?? details.title;
+  const total = custom?.rounds ?? details.setup.plan.rounds;
   const race = game === 'neon-drift';
   const options = race ? Object.keys(driftSetup.npcs.rival.decisions.pace.options) : Object.keys(orbSetup.npcs.rival.decisions.route.options);
   const input = useRef(emptyControls());
   const lastZone = useRef<Zone | 'none'>('none');
   const agent = useRef<Client | null>(null);
   const [match, setMatch] = useState(0);
-  const [heat, setHeat] = useState<Heat>(() => createHeat(game, 1));
+  const [heat, setHeat] = useState<Heat>(() => createHeat(game, 1, custom));
   const [phase, setPhase] = useState<Phase>('ready');
-  const [connection, setConnection] = useState<Connection>('Connecting');
+  const [connection, setConnection] = useState<Connection>(custom ? 'Local play' : 'Connecting');
   const [score, setScore] = useState({ player: 0, rival: 0 });
   const [live, setLive] = useState(() => hud(heat));
   const [rivalNote, setRivalNote] = useState('');
   const nextPaint = useRef(0);
   const resultSent = useRef(false);
-  const lastRound = heat.round >= details.setup.plan.rounds;
+  const lastRound = heat.round >= total;
 
   useEffect(() => {
+    if (custom) return;
     let active = true;
     const session = new Client({ ...details.setup, match_id: `${game}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` }, {
       bufferBeforeConnect: true,
@@ -101,7 +106,7 @@ export function ThreeMatch({ game }: { game: ThreeGame }) {
       session.close();
       agent.current = null;
     };
-  }, [details.setup, game, match]);
+  }, [custom, details.setup, game, match]);
 
   useEffect(() => {
     if (phase !== 'playing') return;
@@ -135,7 +140,7 @@ export function ThreeMatch({ game }: { game: ThreeGame }) {
       picked: { [details.decision]: approach }, byRule: byRule ? [details.decision] : [] });
     const note = session?.update?.plan?.[0];
     if (typeof note === 'string') setRivalNote(note);
-    const nextHeat = createHeat(game, round, approach);
+    const nextHeat = createHeat(game, round, custom, approach);
     nextPaint.current = 0;
     resultSent.current = false;
     setHeat(nextHeat);
@@ -165,13 +170,13 @@ export function ThreeMatch({ game }: { game: ThreeGame }) {
   };
 
   const reset = () => {
-    const nextHeat = createHeat(game, 1);
+    const nextHeat = createHeat(game, 1, custom);
     lastZone.current = 'none';
     setMatch((value) => value + 1);
     setHeat(nextHeat);
     setLive(hud(nextHeat));
     setScore({ player: 0, rival: 0 });
-    setConnection('Connecting');
+    setConnection(custom ? 'Local play' : 'Connecting');
     setRivalNote('');
     setPhase('ready');
   };
@@ -183,10 +188,10 @@ export function ThreeMatch({ game }: { game: ThreeGame }) {
       <TopBar section={game} />
       <main className="three-match">
         <div className="three-heading">
-          <div><span className="eyebrow">{details.category}</span><h1>{details.title}</h1></div>
-          <div className="row three-meta"><span className="chip">Round {heat.round} / {details.setup.plan.rounds}</span><span className="chip">Rival · {connection}</span></div>
+          <div><span className="eyebrow">{custom ? `Custom game · ${custom.difficulty}` : details.category}</span><h1>{title}</h1></div>
+          <div className="row three-meta"><span className="chip">Round {heat.round} / {total}</span><span className="chip">Rival · {connection}</span></div>
         </div>
-        <div className="three-viewport" aria-label={`${details.title} 3D playfield`}>
+        <div className="three-viewport" aria-label={`${title} 3D playfield`}>
           <GraphicsBoundary>
             <Canvas camera={{ position: race ? [0, 5.6, 11] : [0, 22, 17], fov: race ? 58 : 52 }} dpr={[1, 1.5]}
               fallback={<p className="graphics-help">3D graphics are unavailable in this browser.</p>}>
@@ -213,7 +218,7 @@ export function ThreeMatch({ game }: { game: ThreeGame }) {
           ) : null}
         </div>
         <div className="three-footer">
-          <a className="btn" href="/">All games</a>
+          <a className="btn" href={custom ? "/create" : "/"}>{custom ? "Game studio" : "All games"}</a>
           <span className="muted">{details.controls}</span>
           <span className="mono">MATCH {score.player} : {score.rival}</span>
         </div>

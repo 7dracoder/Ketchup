@@ -16,7 +16,7 @@ import { captureCourtJpeg } from './CourtFrameCapture';
 import { PauseDashboard, type PointWinnerRecord } from './PauseDashboard';
 import { SceneSlot } from './SceneSlot';
 import { WebcamHudPip } from './WebcamHudPip';
-import { AccountBadge } from '../account/AccountBadge';
+import { PlayerNav } from '../ui/PlayerNav';
 import { agentHttpBase } from '../account/WhopAccount';
 
 declare global {
@@ -904,7 +904,7 @@ export const LiveMatchView: React.FC = () => {
                     : 'OFF'}
             </span>
           </button>
-          <AccountBadge />
+          <PlayerNav />
           {isOfflineNotAdapting ? (
             <span
               title="Local rival · server adaptation is unavailable."

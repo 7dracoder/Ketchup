@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { gameUrl, local, openBrowser } from './browser.mjs';
 
 const url = gameUrl();
+const staticBuild = process.argv.includes('--static');
 const browser = await openBrowser();
 try {
   const context = browser.contexts()[0] ?? await browser.newContext();
@@ -15,6 +16,9 @@ try {
   await page.getByRole('heading', { name: 'Search results' }).waitFor();
   assert.equal(await page.getByRole('link', { name: 'Play Orb Rush' }).count(), 1);
   await search.fill('');
+  await page.getByRole('navigation', { name: 'Player' }).getByRole('link', { name: 'Profile', exact: true }).click();
+  await page.getByRole('heading', { name: 'Player profile' }).waitFor();
+  await page.getByRole('link', { name: 'Back to games' }).click();
 
   await page.getByRole('region', { name: 'Featured games' }).getByRole('link', { name: 'Play Tennis' }).click();
   await page.locator('canvas').first().waitFor({ timeout: 60_000 });
@@ -55,22 +59,27 @@ try {
   await page.getByRole('button', { name: 'Play again' }).waitFor();
   console.log('Tile Tactics: completed three boards');
 
-  const circuit = page.getByRole('region', { name: 'Bilt Arcade Circuit' });
-  const deadlineForProgress = Date.now() + 20_000;
-  let completed = false;
-  do {
-    const progress = page.waitForResponse(
-      (response) => response.url().includes('/me/progress?') && response.ok(), { timeout: 8_000 },
-    );
-    await page.goto(url);
-    const result = await (await progress).json();
-    completed = result.progress?.circuit?.completed.length === 3;
-    if (!completed) await page.waitForTimeout(500);
-  } while (!completed && Date.now() < deadlineForProgress);
-  assert(completed, 'The server did not record all three circuit games.');
-  await circuit.getByText('3 / 3', { exact: true }).waitFor();
-  await page.getByText('Completed the Bilt Arcade Circuit', { exact: true }).waitFor();
-  console.log('Bilt Arcade Circuit: progress and bonus persisted across games');
+  if (!staticBuild) {
+    const circuit = page.getByRole('region', { name: 'Bilt Arcade Circuit' });
+    const deadlineForProgress = Date.now() + 20_000;
+    let completed = false;
+    do {
+      const progress = page.waitForResponse(
+        (response) => response.url().includes('/me/progress?') && response.ok(), { timeout: 8_000 },
+      );
+      await page.goto(`${url}/profile#progress`);
+      const result = await (await progress).json();
+      completed = result.progress?.circuit?.completed.length === 3;
+      if (!completed) await page.waitForTimeout(500);
+    } while (!completed && Date.now() < deadlineForProgress);
+    assert(completed, 'The server did not record all three circuit games.');
+    await circuit.getByText('3 / 3', { exact: true }).waitFor();
+    await page.getByText('Completed the Bilt Arcade Circuit', { exact: true }).waitFor();
+    await page.getByRole('navigation', { name: 'Player' }).getByRole('link', { name: 'Rewards', exact: true }).click();
+    assert.equal(new URL(page.url()).hash, '#rewards');
+    await page.getByRole('region', { name: 'Redeemed rewards' }).waitFor();
+    console.log('Player profile: Bilt circuit, points and rewards are accessible from top navigation');
+  }
   for (const [slug, name, key] of [
     ['neon-drift', 'Neon Drift', 'ArrowRight'],
     ['orb-rush', 'Orb Rush', 'ArrowUp'],
@@ -87,6 +96,47 @@ try {
     await page.getByText('Round 2 / 3').waitFor();
     console.log(`${name}: 3D scene rendered, first round completed, and next round started`);
   }
+
+  await page.goto(url);
+  await page.getByRole('navigation', { name: 'Player' }).getByRole('link', { name: 'Create game' }).click();
+  await page.getByRole('heading', { name: 'Create a game' }).waitFor();
+  await page.getByRole('button', { name: 'Kart racing', exact: true }).click();
+  await page.getByRole('button', { name: 'Find games' }).click();
+  const matches = page.getByRole('region', { name: 'Already in the arcade' });
+  await matches.getByRole('link', { name: 'Play Neon Drift' }).waitFor();
+
+  await page.getByLabel('Which game should it play like?').selectOption('signal-duel');
+  await page.getByLabel('What should it be called?').fill('Signal Duel');
+  await page.getByText('This name is already in the arcade.').waitFor();
+  await page.getByLabel('What should it be called?').fill('Weekend Signals');
+  await page.getByLabel('How many rounds?').selectOption('2');
+  await page.getByLabel('How tough should the rival be?').selectOption('expert');
+  await page.getByRole('button', { name: 'Create playable game' }).click();
+  const sharedLink = await page.getByLabel('Share link').inputValue();
+  assert.equal(new URL(sharedLink).pathname, '/signal-duel');
+  await page.getByRole('link', { name: 'Play Weekend Signals', exact: true }).first().click();
+  await page.getByRole('heading', { name: 'Weekend Signals', exact: true }).waitFor();
+  await page.getByText('Round 1 of 2').waitFor();
+  await page.getByText('Local play', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Flare', exact: true }).click();
+  await page.getByRole('button', { name: 'Next round' }).click();
+  await page.getByRole('button', { name: 'Flare', exact: true }).click();
+  await page.getByText('You chose Flare. Rival chose Shield.').waitFor();
+  await page.getByRole('button', { name: 'Play again' }).waitFor();
+  await page.goto(url);
+  const catalog = page.getByRole('region', { name: 'Browse games' });
+  await catalog.getByRole('link', { name: 'Play Weekend Signals', exact: true }).waitFor();
+
+  const shared = await browser.newContext();
+  try {
+    const recipient = await shared.newPage();
+    await recipient.goto(sharedLink);
+    await recipient.getByRole('heading', { name: 'Weekend Signals', exact: true }).waitFor();
+    await recipient.getByText('Round 1 of 2').waitFor();
+  } finally {
+    await shared.close();
+  }
+  console.log('Game Studio: existing match, duplicate title, custom rules, catalog and share link passed');
 
   assert.deepEqual(errors, [], 'Uncaught browser errors');
   console.log(`Passed in ${local ? 'local Chrome' : 'String Browser'}`);

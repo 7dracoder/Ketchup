@@ -115,10 +115,21 @@ export function withSession(wsUrl: string): string {
 export function signIn(): void {
   const base = agentHttpBase();
   if (!hasWindow || !base) return;
-  const back = window.location.href.split('#')[0];
-  const guest = getSessionToken();
-  const carry = guest ? `&guest=${encodeURIComponent(guest)}` : '';
-  window.location.href = `${base}/auth/whop/login?return_to=${encodeURIComponent(back)}${carry}`;
+  const form = document.createElement('form');
+  form.method = 'POST';
+  form.action = `${base}/auth/whop/login`;
+  for (const [name, value] of Object.entries({
+    return_to: `${window.location.origin}/profile`,
+    guest: getSessionToken() ?? '',
+  })) {
+    const field = document.createElement('input');
+    field.type = 'hidden';
+    field.name = name;
+    field.value = value;
+    form.appendChild(field);
+  }
+  document.body.appendChild(form);
+  form.submit();
 }
 
 let guestPromise: Promise<void> | null = null;

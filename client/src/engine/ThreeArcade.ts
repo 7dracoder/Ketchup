@@ -43,7 +43,7 @@ export class DriftHeat {
   private nextSample = 0;
   private nextMarker = 0;
 
-  constructor(readonly round: number, private pace: Pace) {
+  constructor(readonly round: number, private pace: Pace, private rivalFactor = 1) {
     this.markers = roadMarkers(round);
   }
 
@@ -59,8 +59,9 @@ export class DriftHeat {
     const playerBeforeLine = this.distance;
     const rivalBeforeLine = this.rivalDistance;
     const stretch = this.rivalDistance / TRACK_LENGTH;
-    const rivalSpeed = this.pace === 'fast_start' ? (stretch < .45 ? 32 : 25)
+    const pace = this.pace === 'fast_start' ? (stretch < .45 ? 32 : 25)
       : this.pace === 'late_charge' ? (stretch < .55 ? 25 : 34) : 29;
+    const rivalSpeed = pace * this.rivalFactor;
     this.distance += this.speed * dt;
     this.rivalDistance += rivalSpeed * dt;
     const rivalTarget = 3.1 * Math.cos(this.rivalDistance * .035 + this.round);
@@ -121,7 +122,7 @@ export class OrbHeat {
   private target: Orb | undefined;
   private retargetAt = 0;
 
-  constructor(readonly round: number, private route: Route) {
+  constructor(readonly round: number, private route: Route, private rivalFactor = 1) {
     this.orbs = FORMATION.map(({ x, z }, index) => ({
       x: x + Math.sin(index * 3 + round) * .8,
       z: z + Math.cos(index * 2 + round) * .8,
@@ -160,7 +161,7 @@ export class OrbHeat {
       const z = this.target.z - this.rival.z;
       const magnitude = Math.hypot(x, z);
       if (magnitude > 0) {
-        const step = Math.min(magnitude, 3.7 * dt);
+        const step = Math.min(magnitude, 3.7 * this.rivalFactor * dt);
         this.rival.x += x / magnitude * step;
         this.rival.z += z / magnitude * step;
         this.rivalHeading = Math.atan2(-x, -z);

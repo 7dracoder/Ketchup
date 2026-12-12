@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Client } from '../../../agents/sdk/js/client.js';
 import { agentSocketUrl, ensureGuest, withSession } from '../account/WhopAccount';
 import { TopBar } from '../ui/TopBar';
+import type { CustomGame } from '../engine/CustomGame';
 import {
   ARCADE, SIGNALS, rivalTile, signalWinner, tilePosition, tileResult,
   type ArcadeGame, type Board, type Position, type Signal, type Winner,
@@ -11,13 +12,13 @@ const signalNames: Record<Signal, string> = { flare: 'Flare', echo: 'Echo', shie
 
 type Connection = 'connecting' | 'connected' | 'local';
 
-export function ArcadeMatch({ game }: { game: ArcadeGame }) {
+export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: CustomGame }) {
   const details = ARCADE[game];
-  const total = details.setup.plan.rounds;
+  const total = custom?.rounds ?? details.setup.plan.rounds;
   const agent = useRef<Client | null>(null);
   const previous = useRef<Signal | Position | 'none'>('none');
   const [match, setMatch] = useState(0);
-  const [connection, setConnection] = useState<Connection>('connecting');
+  const [connection, setConnection] = useState<Connection>(custom ? 'local' : 'connecting');
   const [round, setRound] = useState(1);
   const [score, setScore] = useState({ player: 0, rival: 0 });
   const [result, setResult] = useState<Winner | null>(null);
@@ -26,6 +27,7 @@ export function ArcadeMatch({ game }: { game: ArcadeGame }) {
   const [rivalNote, setRivalNote] = useState('');
 
   useEffect(() => {
+    if (custom) return;
     let active = true;
     const setup = { ...details.setup, match_id: `${game}-${crypto.randomUUID()}` };
     const socket = new Client(setup, {
@@ -50,7 +52,7 @@ export function ArcadeMatch({ game }: { game: ArcadeGame }) {
       socket.close();
       agent.current = null;
     };
-  }, [details.setup, game, match]);
+  }, [custom, details.setup, game, match]);
 
   const showStrategy = () => {
     const client = agent.current;
@@ -76,8 +78,14 @@ export function ArcadeMatch({ game }: { game: ArcadeGame }) {
     if (result !== null) return;
     showStrategy();
     const client = agent.current;
+    const lastSignal = SIGNALS.find((signal) => signal === previous.current);
+    const difficulty = custom?.difficulty;
+    const predictable = lastSignal && difficulty && difficulty !== 'standard';
+    const localSignal = predictable
+      ? SIGNALS.find((signal) => signalWinner(signal, lastSignal) === (difficulty === 'expert' ? 'player' : 'rival'))
+      : undefined;
     const [pick, rule] = client?.pick('rival', 'signal', [...SIGNALS], { last_signal: previous.current })
-      ?? [SIGNALS[Math.floor(Math.random() * SIGNALS.length)], false];
+      ?? [localSignal ?? SIGNALS[Math.floor(Math.random() * SIGNALS.length)], false];
     const rival = pick as Signal;
     client?.event('signal_played', { round, by: 'player', data: { signal: player } });
     client?.event('signal_played', {
@@ -103,8 +111,9 @@ export function ArcadeMatch({ game }: { game: ArcadeGame }) {
       let byRule = false;
       const square = rivalTile(next, (legal) => {
         if (client) [chosen, byRule] = client.pick('rival', 'placement', legal, { last_position: position });
+        if (custom?.difficulty === 'expert') return legal.includes('center') ? 'center' : legal.includes('corner') ? 'corner' : legal[0];
         return (chosen as Position | undefined) ?? legal[Math.floor(Math.random() * legal.length)];
-      });
+      }, custom?.difficulty !== 'relaxed');
       next[square] = 'rival';
       client?.event('tile_played', {
         round, by: 'rival', data: { position: tilePosition(square) },
@@ -122,7 +131,7 @@ export function ArcadeMatch({ game }: { game: ArcadeGame }) {
       setMatch((number) => number + 1);
       setRound(1);
       setScore({ player: 0, rival: 0 });
-      setConnection('connecting');
+      setConnection(custom ? 'local' : 'connecting');
       setRivalNote('');
       previous.current = 'none';
     } else {
@@ -139,12 +148,12 @@ export function ArcadeMatch({ game }: { game: ArcadeGame }) {
       <main className="page arcade-match">
         <section className="card stack arcade-board">
           <div className="row between">
-            <span className="eyebrow">{details.category}</span>
+            <span className="eyebrow">{custom ? `Custom game · ${custom.difficulty}` : details.category}</span>
             <span className="chip" role="status">
               {connection === 'connected' ? 'Rival connected' : connection === 'local' ? 'Local play' : 'Connecting rival…'}
             </span>
           </div>
-          <h1>{details.title}</h1>
+          <h1>{custom?.title ?? details.title}</h1>
           <p className="muted arcade-rules">{details.rules}</p>
           <div className="row between arcade-score" aria-label="Score">
             <strong>You {score.player}</strong>
@@ -177,7 +186,7 @@ export function ArcadeMatch({ game }: { game: ArcadeGame }) {
             {rivalNote ? <span className="muted">Rival strategy · {rivalNote}</span> : null}
           </div>
           <div className="row between">
-            <a href="/" className="btn">All games</a>
+            <a href={custom ? "/create" : "/"} className="btn">{custom ? "Game studio" : "All games"}</a>
             {result !== null ? <button className="btn btn-primary" type="button" onClick={next}>{complete ? 'Play again' : 'Next round'}</button> : null}
           </div>
         </section>

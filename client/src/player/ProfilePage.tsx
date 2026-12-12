@@ -1,9 +1,8 @@
-// The home screen: today's goal and streak, the game, what the rival has learned, how it learns, and rewards.
-import React, { useCallback, useEffect, useState } from 'react';
-import { fetchLobby, redeemReward, type LobbyData, type Progress, type Reward, type Rival } from '../account/api';
-import { agentHttpBase, ensureGuest, signIn, startUpgrade } from '../account/WhopAccount';
-import { GameLibrary } from './GameLibrary';
-import { GAMES } from './catalog';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { fetchProfile, redeemReward, type ProfileData, type Progress, type Reward, type Rival } from '../account/api';
+import { agentHttpBase, ensureGuest, justUpgraded, signIn, signOut, startUpgrade, waitForPro, type AccountInfo } from '../account/WhopAccount';
+import { TopBar } from '../ui/TopBar';
+import { GAMES } from '../lobby/catalog';
 
 function CircuitCard({ circuit }: { circuit: NonNullable<Progress['circuit']> }) {
   return (
@@ -75,74 +74,93 @@ function TodayCard({ progress }: { progress: Progress }): React.ReactElement {
   );
 }
 
-function GuestCard({ whop }: { whop: boolean }): React.ReactElement {
+function PlayerIdentity({ account }: { account?: AccountInfo }) {
+  const linked = Boolean(account?.signed_in && !account.guest);
+  const name = linked ? account?.user?.name || 'Whop player' : 'Guest player';
+  const picture = linked ? account?.user?.picture : undefined;
+  const [pictureFailed, setPictureFailed] = useState(false);
   return (
-    <section className="card stack" style={{ gap: 12 }}>
-      <span className="eyebrow">Your progress</span>
-      <div style={{ fontWeight: 600, fontSize: 15 }}>Keep a streak, earn points, and let your rival remember you.</div>
-      <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-        {whop ? 'Sign in to save your streak and points between visits. You can play right away without an account.' : 'Progress isn’t saved on this server. All games are playable.'}
-      </p>
-      {whop ? (
-        <div>
-          <button type="button" className="btn btn-primary" onClick={signIn}>Sign in</button>
+    <section className="card player-identity" aria-label="Player identity">
+      <span className="player-avatar" aria-hidden>
+        {picture && !pictureFailed ? <img src={picture} alt="" referrerPolicy="no-referrer" onError={() => setPictureFailed(true)} /> : name.charAt(0).toUpperCase()}
+      </span>
+      <div className="stack grow">
+        <div className="row player-identity-title">
+          <h2 className="section-title">{name}</h2>
+          {linked ? <span className="chip chip-green">Whop linked</span> : null}
+          {account?.plan === 'pro' ? <span className="chip chip-amber">Rival Pass</span> : null}
         </div>
-      ) : null}
+        <p className="muted arcade-rules">{linked
+          ? 'Your Ketchup progress and rewards are tied to this Whop account.'
+          : account?.guest ? 'Your guest progress is tied to this browser.' : 'You can play as a guest.'}</p>
+      </div>
+      {linked ? <button type="button" className="btn" onClick={signOut}>Sign out</button>
+        : account?.can_sign_in ? <button type="button" className="btn btn-primary" onClick={signIn}>Sign in with Whop</button>
+          : null}
     </section>
   );
 }
 
-function UpgradeButton({ small }: { small?: boolean }): React.ReactElement {
+function StatsCard({ progress }: { progress: Progress }) {
+  return (
+    <dl className="player-stats card" aria-label="Lifetime stats">
+      {[
+        ['Matches played', progress.matches],
+        ['Rounds won', progress.wins],
+        ['Best streak', `${progress.best_streak} days`],
+        ['Points earned', progress.lifetime_points],
+      ].map(([label, value]) => (
+        <div key={label}><dt className="stat-label">{label}</dt><dd className="stat-value">{value.toLocaleString()}</dd></div>
+      ))}
+    </dl>
+  );
+}
+
+function RedemptionHistory({ redeemed }: { redeemed: Progress['redeemed'] }) {
+  return (
+    <section className="card stack" aria-label="Redeemed rewards">
+      <h3 className="section-title">Redeemed rewards</h3>
+      {redeemed.length === 0 ? <p className="muted arcade-rules">Redeemed rewards appear here.</p> : (
+        <ul className="redemption-list">
+          {redeemed.map((item, index) => (
+            <li className="row between" key={item.order_id ?? `${item.id}-${item.at}-${index}`}>
+              <span>{item.title ?? (item.id === 'streak_freeze' ? 'Streak freeze' : 'Bilt reward')}</span>
+              <span className="muted">{item.status === 'demo' ? 'Demo · ' : ''}{item.at.slice(0, 10)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function UpgradeButton(): React.ReactElement {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+
   return (
-    <span className="row" style={{ gap: 8 }}>
-      <button
-        type="button"
-        className={`btn btn-primary ${small ? 'btn-sm' : ''}`}
-        disabled={busy}
-        onClick={async () => {
-          setBusy(true);
-          setProblem(await startUpgrade());
-          setBusy(false);
-        }}
-      >
-        {busy ? 'Opening checkout…' : 'Get Rival Pass'}
-      </button>
-      {problem ? <span className="muted" style={{ fontSize: 12 }}>{problem}</span> : null}
+    <span className="stack">
+      <button type="button" className="btn btn-primary" disabled={busy} onClick={async () => {
+        setBusy(true);
+        setProblem(await startUpgrade());
+        setBusy(false);
+      }}>{busy ? 'Opening checkout…' : 'Get Rival Pass'}</button>
+      {problem ? <span className="muted" role="status">{problem}</span> : null}
     </span>
   );
 }
 
-function RivalNotes({ rival, canUpgrade }: { rival: Rival | undefined; canUpgrade: boolean }): React.ReactElement {
-  if (rival?.locked) {
-    return (
-      <div className="stack" style={{ gap: 10 }}>
-        <div style={{ filter: 'blur(3px)', opacity: 0.6, pointerEvents: 'none' }} aria-hidden>
-          {[0.72, 0.4, 0.61].map((v, i) => (
-            <div key={i} className="stack" style={{ gap: 4, marginBottom: 8 }}>
-              <div className="skeleton" style={{ height: 10, width: `${50 + i * 12}%` }} />
-              <div className="bar"><span style={{ width: pct(v) }} /></div>
-            </div>
-          ))}
-        </div>
-        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-          <span className="muted" style={{ fontSize: 12.5 }}>Rival Pass keeps your rival’s notes between matches.</span>
-          {canUpgrade ? <UpgradeButton small /> : null}
-        </div>
-      </div>
-    );
-  }
-  if (!rival || rival.notes.length === 0) {
-    return <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>Rival notes appear here for Rival Pass players.</p>;
+function RivalNotes({ rival }: { rival: Rival | undefined }): React.ReactElement {
+  if (!rival?.notes.length) {
+    return <p className="muted arcade-rules">Play this game to start building a rival profile.</p>;
   }
   return (
     <ul className="stack" style={{ listStyle: 'none', margin: 0, padding: 0, gap: 10 }}>
       {rival.notes.slice(0, 4).map((note) => (
         <li key={note.name} className="stack" style={{ gap: 4 }}>
           <div className="row between" style={{ fontSize: 12.5 }}>
-            <span className="grow" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{note.label}</span>
-            <span className="mono muted" style={{ fontSize: 11.5 }}>{pct(note.value)}</span>
+            <span className="grow">{note.label}</span>
+            <span className="mono muted">{pct(note.value)}</span>
           </div>
           <div className="bar"><span style={{ width: pct(note.value), opacity: 0.35 + 0.65 * note.confidence }} /></div>
         </li>
@@ -151,7 +169,7 @@ function RivalNotes({ rival, canUpgrade }: { rival: Rival | undefined; canUpgrad
   );
 }
 
-function RewardRow({ reward, onRedeem, busy }: { reward: Reward; onRedeem: (r: Reward) => void; busy: boolean }): React.ReactElement {
+function RewardRow({ reward, onRedeem, busy, disabled }: { reward: Reward; onRedeem: (r: Reward) => void; busy: boolean; disabled: boolean }): React.ReactElement {
   const label = !reward.available ? 'Unavailable' : reward.affordable ? `Redeem · ${reward.cost} pts` : `${reward.cost} pts`;
   return (
     <li className="row" style={{ gap: 12, padding: '10px 0', borderTop: '1px solid var(--border)' }}>
@@ -167,7 +185,7 @@ function RewardRow({ reward, onRedeem, busy }: { reward: Reward; onRedeem: (r: R
       <button
         type="button"
         className={`btn btn-sm ${reward.available && reward.affordable ? 'btn-primary' : ''}`}
-        disabled={!reward.available || !reward.affordable || busy}
+        disabled={!reward.available || !reward.affordable || disabled}
         onClick={() => onRedeem(reward)}
       >
         {busy ? 'Working…' : label}
@@ -202,7 +220,7 @@ function RewardsCard({ progress, rewards, onRedeem, busyId }: {
         ))}
       </div>
       <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-        {rewards.map((r) => <RewardRow key={r.id} reward={r} onRedeem={onRedeem} busy={busyId === r.id} />)}
+        {rewards.map((r) => <RewardRow key={r.id} reward={r} onRedeem={onRedeem} busy={busyId === r.id} disabled={busyId !== null} />)}
       </ul>
     </section>
   );
@@ -230,14 +248,15 @@ function ActivityCard({ progress }: { progress: Progress }): React.ReactElement 
   );
 }
 
-export function Lobby(): React.ReactElement {
-  const [data, setData] = useState<LobbyData | null | undefined>(undefined);
+export function ProfilePage(): React.ReactElement {
+  const [data, setData] = useState<ProfileData | null | undefined>(undefined);
   const [toast, setToast] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [unlocking, setUnlocking] = useState(justUpgraded());
 
   const load = useCallback(async () => {
     await ensureGuest();
-    setData(await fetchLobby());
+    setData(await fetchProfile());
   }, []);
 
   useEffect(() => {
@@ -248,75 +267,109 @@ export function Lobby(): React.ReactElement {
   }, [load]);
 
   useEffect(() => {
+    if (!justUpgraded()) return;
+    if (!agentHttpBase()) { setUnlocking(false); return; }
+    let active = true;
+    void waitForPro().then((paid) => {
+      if (active && !paid) {
+        setUnlocking(false);
+        setToast('Whop is still confirming your Rival Pass. Check back shortly.');
+      }
+    });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 3200);
-    return () => clearTimeout(t);
+    const timer = window.setTimeout(() => setToast(null), 5000);
+    return () => window.clearTimeout(timer);
   }, [toast]);
 
   const onRedeem = async (reward: Reward) => {
     setBusyId(reward.id);
     const result = await redeemReward(reward.id);
-    setBusyId(null);
     if (result.ok) {
-      setToast(result.status === 'demo' ? `${reward.title} redeemed (demo, nothing was sent).` : `${reward.title} redeemed.`);
+      setToast(result.status === 'demo' ? `${reward.title} redeemed in demo mode.` : `${reward.title} redeemed.`);
       await load();
     } else {
-      setToast(result.error || 'That didn’t work.');
+      setToast(result.error || 'Redemption failed. Try again.');
     }
+    setBusyId(null);
   };
 
   const account = data?.account;
-  const progress = data?.progress ?? null;
-  const signedIn = Boolean(account?.signed_in);
+  const progress = data?.progress;
+  const online = Boolean(agentHttpBase());
+  const unavailable = !online ? 'Connect a game server to save a profile and earn rewards.'
+    : 'Progress and rewards are unavailable until your player session is ready.';
 
   return (
     <>
-      <GameLibrary points={progress?.points}>
-        {progress ? (
-          <>
-            <section className="grid grid-2" aria-label="Daily challenges">
-              {progress.circuit ? <CircuitCard circuit={progress.circuit} /> : null}
-              <TodayCard progress={progress} />
-            </section>
-            <section className="grid grid-2" aria-label="Points and rewards">
-              <RewardsCard progress={progress} rewards={data?.rewards ?? []} onRedeem={onRedeem} busyId={busyId} />
-              <ActivityCard progress={progress} />
-            </section>
-          </>
-        ) : !agentHttpBase() ? (
-          <p className="muted">Play any game against a local rival. Rewards and saved profiles require a game server.</p>
-        ) : data === null ? (
+      <TopBar section="profile" />
+      <main className="page player-page">
+        <header className="player-page-heading">
+          <h1>Player profile</h1>
+          <a className="btn" href="/">Back to games</a>
+        </header>
+        <PlayerIdentity key={account?.user?.id ?? 'guest'} account={account} />
+        {data === undefined && online ? <p role="status" className="muted">Loading your player profile…</p> : null}
+        {data === null && online ? (
           <section className="card row between" role="status">
-            <span>Game server offline. You can still play locally.</span>
+            <span>Can’t reach the game server.</span>
             <button type="button" className="btn btn-sm" onClick={() => void load()}>Reconnect</button>
           </section>
-        ) : data === undefined ? (
-          <div role="status" className="muted">Loading challenges and rewards…</div>
-        ) : (
-          <GuestCard whop={Boolean(account?.can_sign_in)} />
-        )}
-        {account?.can_upgrade ? (
-          <section className="card row between rival-pass">
-            <div className="stack">
-              <h2 className="section-title">Ketchup Rival Pass</h2>
-              <p className="muted arcade-rules">Keep a rival profile for every game with Whop.</p>
-            </div>
-            <UpgradeButton />
-          </section>
         ) : null}
-        {signedIn && account?.plan === 'pro' ? (
-          <section className="card stack" aria-label="Rival profiles">
-            <h2 className="section-title">Rival profiles</h2>
+
+        <section id="progress" className="player-section" aria-labelledby="player-progress">
+          <h2 id="player-progress">Progress</h2>
+          {progress ? (
+            <>
+              <StatsCard progress={progress} />
+              <div className="grid grid-2">
+                <TodayCard progress={progress} />
+                {progress.circuit ? <CircuitCard circuit={progress.circuit} /> : null}
+              </div>
+              <ActivityCard progress={progress} />
+            </>
+          ) : <p className="muted">{unavailable}</p>}
+        </section>
+
+        <section id="rewards" className="player-section" aria-labelledby="player-rewards">
+          <h2 id="player-rewards">Rewards</h2>
+          <details className="card bilt-how">
+            <summary>How Bilt rewards work</summary>
+            <p className="muted arcade-rules">Finish a round each in Tennis, Signal Duel, and Tile Tactics on the same day to earn the Bilt Arcade Circuit bonus. Spend your Ketchup points on rewards from the catalog.</p>
+            <p className="muted arcade-rules">Demo redemptions spend Ketchup points and show a receipt here. Live Bilt rewards require the Bilt partner connection.</p>
+          </details>
+          {progress ? (
+            <div className="grid grid-2">
+              <RewardsCard progress={progress} rewards={data?.rewards ?? []} onRedeem={onRedeem} busyId={busyId} />
+              <RedemptionHistory redeemed={progress.redeemed ?? []} />
+            </div>
+          ) : <p className="muted">{unavailable}</p>}
+        </section>
+
+        {account?.plan === 'pro' ? (
+          <section className="card player-rivals stack" aria-labelledby="player-rivals">
+            <h2 id="player-rivals" className="section-title">Rival profiles</h2>
             {GAMES.map((game) => (
               <details key={game.id}>
                 <summary>{game.title}</summary>
-                <RivalNotes rival={data?.rivals[game.id]} canUpgrade={false} />
+                <RivalNotes rival={data?.rivals[game.id]} />
               </details>
             ))}
           </section>
+        ) : account?.can_upgrade || unlocking ? (
+          <section className="card row between rival-pass">
+            <div className="stack">
+              <h2 className="section-title">Ketchup Rival Pass</h2>
+              <p className="muted arcade-rules">Keep a rival profile for each game with Whop.</p>
+            </div>
+            {unlocking ? <span role="status">Confirming with Whop…</span> : <UpgradeButton />}
+          </section>
         ) : null}
-      </GameLibrary>
-      {toast ? <div className="toast" role="status">{toast}</div> : null}
+        {toast ? <div className="toast" role="status">{toast}</div> : null}
+      </main>
     </>
   );
 }

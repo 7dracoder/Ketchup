@@ -16,6 +16,7 @@ from server import whop
 from server.app import create_app
 from server.interfaces import PlayerState
 from server.profiles import ProfileStore
+from server.progress import ProgressStore
 
 USER = {"id": "user_abc123", "name": "Sam", "picture": "https://example.com/p.png"}
 
@@ -117,6 +118,58 @@ async def test_sign_in_trades_the_code_for_our_own_token(whop_on):
     assert "whop_at" not in token
     with pytest.raises(whop.SignInError):  # a state is single-use
         await whop.finish_sign_in("the_code", state)
+
+
+async def test_profile_login_preserves_guest_progress_and_binds_the_oauth_callback(tmp_path, whop_on, monkeypatch):
+    app = create_app(real_parts=False, data_dir=tmp_path)
+    guest_token = whop.guest_token()
+    guest_id = whop.read_token(guest_token)["id"]
+    store = ProgressStore(tmp_path / "progress")
+    store.round_ended(guest_id, "tennis", won=True, after_adapting=False)
+
+    def provider_response(request: httpx.Request):
+        if request.url.path == "/oauth/token":
+            return httpx.Response(200, json={"access_token": "test_whop_token"})
+        assert request.url.path == "/oauth/userinfo"
+        return httpx.Response(200, json={"sub": USER["id"], "name": USER["name"], "picture": USER["picture"]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider_response)) as provider:
+        finish = whop.finish_sign_in
+
+        async def exchange(code, state):
+            return await finish(code, state, client=provider)
+
+        async def no_purchase(user_id, client=None):
+            return False
+
+        monkeypatch.setattr(whop, "finish_sign_in", exchange)
+        monkeypatch.setattr(whop, "has_access", no_purchase)
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://localhost:8000") as browser:
+            start = await browser.post("/auth/whop/login", headers={"Origin": "http://localhost:5173"}, data={
+                "return_to": "http://localhost:5173/profile", "guest": guest_token,
+            })
+            assert start.status_code == 303
+            assert "HttpOnly" in start.headers["set-cookie"]
+            assert guest_token not in start.headers["location"]
+            query = dict(httpx.URL(start.headers["location"]).params)
+            callback = {"code": "whop_code", "state": query["state"]}
+
+            async with httpx.AsyncClient(transport=transport, base_url="http://localhost:8000") as other_browser:
+                rejected = await other_browser.get("/auth/whop/callback", params=callback)
+                assert rejected.status_code == 400
+                assert "Start sign-in from this browser" in rejected.text
+
+            accepted = await browser.get("/auth/whop/callback", params=callback)
+            assert accepted.status_code == 302
+            returned_url, token = accepted.headers["location"].split("#whop_session=")
+            assert returned_url == "http://localhost:5173/profile"
+            profile = (await browser.get("/me/progress", headers={"Authorization": f"Bearer {token}"})).json()
+            assert profile["account"]["user"] == USER
+            assert not profile["account"]["guest"]
+            assert profile["progress"]["wins"] == 1
+            assert profile["progress"]["points"] > 0
+            assert not store.path(guest_id).exists()
 
 
 # ------------------------------------------------------------ profiles
