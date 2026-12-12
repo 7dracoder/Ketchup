@@ -2072,6 +2072,73 @@ def with_dial(match: MatchState, update: Message | None, step: dict[str, Any], s
     return update
 
 
+def counter_strength(match: MatchState, behaviour: Behaviour, values: dict[str, Any],
+                     fired: dict[str, float] | None = None) -> float:
+    """How far a play leans away from the game's first play: the biggest share of one decision's
+    picks it moves, at the latest read values and with each rule counted by how often it fires. 0 to 1."""
+    start = first_behaviour(match.setup)
+    top = 0.0
+    for npc, entry in (behaviour.get("npcs") or {}).items():
+        decisions = set(entry.get("decisions") or {})
+        decisions |= {decision for rule in entry.get("rules") or [] for decision in (rule.get("do") or {})}
+        for decision in decisions:
+            now = matchups._shares(behaviour, npc, decision, values, fired)
+            was = matchups._shares(start, npc, decision, values, fired)
+            top = max(top, 0.5 * sum(abs(now.get(option, 0.0) - was.get(option, 0.0)) for option in set(now) | set(was)))
+    return min(1.0, round(top, 4))
+
+
+def dial_strength(match: MatchState, settings: dict[str, Any]) -> dict[str, float]:
+    """Each fairness dial's move from where the game started it, toward its harder end (+1) or easier end (-1)."""
+    out: dict[str, float] = {}
+    for dial in usable_dials(match.setup, match.design.dials) or env_dials(match.setup):
+        name = dial["setting"]
+        spec = match.setup["settings"][name]
+        now, start = settings.get(name), dial_now(match.setup, [], name)
+        if not _is_number(now) or not _is_number(start):
+            continue
+        up = dial["harder"] == "up"
+        harder_end, easier_end = (spec["max"], spec["min"]) if up else (spec["min"], spec["max"])
+        moved = (now - start) * (1 if up else -1)
+        room = abs((harder_end if moved >= 0 else easier_end) - start)
+        out[name] = round(max(-1.0, min(1.0, moved / room)) if room > 1e-9 else 0.0, 4)
+    return out
+
+
+def difficulty_level(counter: float, dials: dict[str, float]) -> int:
+    """The meter, 0 to 100. 50 is the play the match started with. Counters add up to 50 on top;
+    a dial moves it either way. With dials, the two halves count the same."""
+    lean = counter if not dials else (counter + sum(dials.values()) / len(dials)) / 2
+    return int(round(100 * max(0.0, min(1.0, 0.5 + 0.5 * lean))))
+
+
+def difficulty(match: MatchState, updates: list[Message], update: Message, values: dict[str, Any],
+               prior: float | None = None) -> dict[str, Any]:
+    """How hard the rival plays this player now, before and after this update, and the player's share
+    of the window the fair band reads. Counted in code from the play and the settings, never written by a model."""
+    def settings_after(entries: list[Message]) -> dict[str, Any]:
+        return {name: dial_now(match.setup, entries, name) for name in numeric_settings(match.setup)}
+
+    after = update.get("behaviour") if isinstance(update.get("behaviour"), dict) else match.behaviour
+    fired = all_fire_shares(match, {"values": values, "measures": {}}, after, None)
+    was_counter = counter_strength(match, match.behaviour, values, fired)
+    now_counter = counter_strength(match, after, values, fired)
+    was_dials = dial_strength(match, settings_after(updates))
+    now_dials = dial_strength(match, settings_after([*updates, update]))
+    was, level = difficulty_level(was_counter, was_dials), difficulty_level(now_counter, now_dials)
+    rounds = played(match)
+    window = _window() or len(rounds)
+    latest = rounds[-window:] if window else []
+    low, high, _ = band()
+    move = "up" if level > was else "down" if level < was else "hold"
+    why = next((plain(line) for line in update.get("plan") or [] if plain(line)), "")
+    return {
+        "level": level, "was": was, "move": move, "why": why,
+        "player_share": round(blended_share(rounds, prior), 3), "won": _won(latest), "of": len(latest),
+        "band": [low, high], "counter": now_counter, "dials": now_dials,
+    }
+
+
 def newest_rule(match: MatchState, updates: list[Message]) -> tuple[str, dict[str, Any]] | None:
     """The rule in play that was installed last."""
     in_play = [(npc, rule) for npc in (match.behaviour.get("npcs") or {}) for rule in _rules(match.behaviour, npc)]
@@ -2439,6 +2506,7 @@ class GatewayAdapter(Adapter):
             changing.sort(key=lambda line: line.get("where", "").startswith("settings."))   # the change of play first
             update["changing"] = changing[:3]
             update["plan"] = [line["text"] for line in update["changing"]]
+        update["difficulty"] = difficulty(match, updates, update, facts.get("values") or {}, prior)
         update["played_at"] = len(played(match))
         update["rounds_at"] = len(match.rounds)
         self._sent.setdefault(match.match_id, []).append(update)
@@ -2744,3 +2812,19 @@ class GatewayAdapter(Adapter):
                   "unsupported_counts": unsupported},
         ))
         return update
+
+
+class _NoWriter:
+    """A rule writer that never calls a model and never writes a rule."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    async def write(self, facts: Facts, budget_seconds: float, trace: Trace) -> Proposal | None:
+        return None
+
+
+def fairness_only() -> GatewayAdapter:
+    """The adapter for the free plan: the fairness checks in code, no rule writer and no model call.
+    It moves only the dials and eases or takes off what is already in play, and every update carries `difficulty`."""
+    return GatewayAdapter(writers={name: _NoWriter(name) for name in ("fast", "standard", "deep", "deepest")})

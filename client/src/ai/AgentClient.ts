@@ -27,7 +27,7 @@ import {
   type GameToAgentMessage,
   type MatchMode,
 } from '@shared/agentProtocol';
-import { gameSocketUrl, recordRound, withSession } from '../account/WhopAccount';
+import { gameSocketUrl, httpRounds, recordRound, rivalSocket, withSession } from '../account/WhopAccount';
 
 export type AgentConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'mock';
 
@@ -94,7 +94,8 @@ export class AgentClient {
   private mockVersion = 1;
 
   constructor(opts: AgentClientOptions = {}) {
-    this.wsUrl = opts.wsUrl ?? gameSocketUrl();
+    const transport = opts.wsUrl || opts.WebSocketCtor ? null : rivalSocket();   // a socket, or the same messages over HTTP
+    this.wsUrl = opts.wsUrl ?? transport?.url ?? (opts.WebSocketCtor ? gameSocketUrl() : null);
     const mode = opts.mode ?? 'live';
     this.forceMock = opts.forceMock ?? false;
     this.autoReconnect = opts.autoReconnect ?? mode !== 'practice';
@@ -102,6 +103,7 @@ export class AgentClient {
     this.callbacks = opts.callbacks ?? {};
     this.WebSocketCtor =
       opts.WebSocketCtor ??
+      (transport?.WebSocket as unknown as (new (url: string) => WebSocketLike) | undefined) ??
       (typeof globalThis.WebSocket !== 'undefined'
         ? (globalThis.WebSocket as unknown as new (url: string) => WebSocketLike)
         : null);
@@ -315,6 +317,12 @@ export class AgentClient {
       match_id: this.setupMsg.match_id,
       ...payload,
     };
+    const counted = this.setupMsg.mode === 'live' && typeof payload.winner === 'string';
+    if (counted && (httpRounds() || (this.status === 'mock' && !this.wsUrl))) {
+      // The host has no game socket, so the round is counted over HTTP (the HTTP sync does not count it).
+      void recordRound(this.setupMsg.match_id, this.setupMsg.game, payload.round, payload.winner)
+        .then((points) => { if (points) this.callbacks.onReward?.(points); });
+    }
 
     if (this.status === 'connected' && this.sendJson(msg)) {
       return;
@@ -328,10 +336,6 @@ export class AgentClient {
     if (this.forceMock && this.status === 'mock') {
       const update = this.buildMockStrategyUpdate();
       this.callbacks.onStrategyUpdate?.(update);
-    }
-    if (this.status === 'mock' && !this.wsUrl && this.setupMsg.mode === 'live' && typeof payload.winner === 'string') {
-      void recordRound(this.setupMsg.match_id, this.setupMsg.game, payload.round, payload.winner)
-        .then((points) => { if (points) this.callbacks.onReward?.(points); });
     }
   }
 

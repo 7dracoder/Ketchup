@@ -13,6 +13,8 @@ if os.getenv("DATABASE_URL") and os.getenv("SESSION_SECRET"):
     os.environ["NPC_GUEST_PROGRESS"] = "1"
     os.environ.setdefault("APP_ORIGINS", "https://ketchup-navy.vercel.app,https://ketchup-arcade.netlify.app")
     os.environ.setdefault("WHOP_ENVIRONMENT", "sandbox")
+    # Tennis's speed is its fairness dial. Named here so the free plan's code-only check can move it without a design.
+    os.environ.setdefault("NPC_FAIRNESS_DIALS", "opponent_speed:up")
     for provider in ("google", "whop"):
         os.environ.setdefault(f"{provider.upper()}_REDIRECT_URI",
                               f"https://ketchup-navy.vercel.app/api/auth/{provider}/callback")

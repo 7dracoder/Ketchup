@@ -8,6 +8,8 @@
     /me/progress, /rewards, /rewards/redeem
              streaks, the daily goal, points and rewards (progress.py, rewards.py, bilt.py)
     /rounds  the same round bookkeeping over HTTP, for hosts without WebSockets
+    /rival/sync
+             the game's socket messages in batches over HTTP, and what the agents sent back (http_session.py)
     /studio/design
              Game Studio's designer: idea, uploads and draft in, next draft out (claude.py)
     /billing/checkout, /billing/code, /webhooks/whop
@@ -46,6 +48,7 @@ from .progress import ProgressStore
 from .contract import STUDIO_MAX_BODY, check_setup, check_studio_request, studio_reply
 from .hub import Hub
 from .interfaces import Adapter, Designer, Watcher, trace_message
+from .http_session import HttpSession
 from .session import Parts, Session, Settings
 from .sponsors import Credentials, DesignBrief, Draft, Problem, Sponsors, World
 
@@ -86,6 +89,21 @@ class RivalForm(BaseModel):
     player: int = Field(default=0, ge=0, le=9999)
     rival: int = Field(default=0, ge=0, le=9999)
     campaign: str | None = Field(default=None, max_length=80)
+
+
+GAMES = ("sky-stack", "dash-run", "tennis", "neon-drift", "orb-rush", "signal-duel", "tile-tactics")
+# How long one /rival/sync reply may wait for a read or a look in flight. The game never waits on the reply.
+SYNC_WAIT = float(os.environ.get("NPC_SYNC_WAIT_SECONDS", "12"))
+SYNC_MAX_BODY = 262144
+SYNC_MAX_SESSIONS = 300
+
+
+class SyncForm(BaseModel):
+    """A batch of what the game would have sent on the socket. The first batch of a match starts with `setup`."""
+    model_config = ConfigDict(extra="forbid")
+    match_id: str = Field(pattern=r"^[A-Za-z0-9_.:-]{1,120}$")
+    start: int = Field(default=0, ge=0, le=100000)   # where `messages` begins in the match's log; `setup` is 0
+    messages: list[dict[str, Any]] = Field(default_factory=list, max_length=200)
 
 
 RIVAL_LINE_GAP = float(os.environ.get("NPC_RIVAL_LINE_SECONDS", "6"))
@@ -159,6 +177,11 @@ def create_app(
         for name in REAL_PARTS:
             if getattr(parts, name) is None:
                 setattr(parts, name, _load_part(name))
+    # The free plan's opponent: the fairness checks in code, no model call. So its difficulty meter moves too.
+    fairness = None
+    if settings.adapt:
+        from .adapter import fairness_only
+        fairness = fairness_only()
 
     hub = Hub(record_dir=data / "streams" if record else None)
     sessions: dict[str, Session] = {}
@@ -597,6 +620,67 @@ def create_app(
             line = ""
         return JSONResponse({"line": line or None, "sponsored": bool(sponsor and line)})
 
+    # shortcut: per-instance memory. A batch that reaches another Vercel instance gets `known: false`
+    # and the game sends its whole match again; the adapter's own history restarts there. Move to Postgres if that hurts.
+    http_sessions: dict[str, HttpSession] = {}
+
+    @app.post("/rival/sync")
+    async def rival_sync(request: Request) -> JSONResponse:
+        """The game's socket over HTTP: a batch of `setup`, `event` and `round_end` in, what the agents sent back out."""
+        account = await whop.account_for(_token_from(request))
+        user_id = (account.user or {}).get("id")
+        if not user_id:
+            return JSONResponse({"messages": [], "error": "Start playing first."}, status_code=401)
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > SYNC_MAX_BODY:
+                return JSONResponse({"messages": [], "error": "Request too large."}, status_code=413)
+            body.extend(chunk)
+        try:
+            form = SyncForm.model_validate_json(body)
+        except ValidationError as exc:
+            error = exc.errors(include_input=False)[0]
+            return JSONResponse({"messages": [], "error": f"{'.'.join(map(str, error['loc'])) or 'Form'}: {error['msg']}"}, status_code=422)
+        key = f"{user_id}:{form.match_id}"
+        session = http_sessions.get(key)
+        messages = list(enumerate(form.messages, form.start))
+        if messages and messages[0][0] == 0 and messages[0][1].get("type") == "setup":
+            setup = {**messages.pop(0)[1], "match_id": form.match_id}
+            problems = check_setup(setup)
+            if setup.get("game") not in GAMES:
+                problems.append({"about": "Only the arcade's own games sync over HTTP.", "where": "setup.game", "got": setup.get("game")})
+            if problems:
+                return JSONResponse({"messages": [{"type": "error", "match_id": form.match_id, **problem} for problem in problems[:10]],
+                                     "known": False})
+            if session is None or session.finished():
+                if session is not None:
+                    session.close()
+                while len(http_sessions) >= SYNC_MAX_SESSIONS:
+                    oldest = min(http_sessions, key=lambda name: http_sessions[name].touched)
+                    http_sessions.pop(oldest).close()
+                # The free plan runs no designer either: the design is a model call too.
+                own = parts if account.adaptive else Parts(watcher=parts.watcher, designer=None, adapter=parts.adapter)
+                session = http_sessions[key] = HttpSession(form.match_id, own, settings, hub)
+            session.user = account.user
+            session.adaptive = account.adaptive          # the model calls stay behind the same Pro gate as /ws
+            session.fairness = fairness
+            session.remember_player = account.plan == "pro"
+            session.counts_progress = False              # the game counts its rounds with POST /rounds
+            session.tz = _tz(request)
+            if session.seen == 0:
+                session.seen = 1
+                await session.on_setup(session.outbox, setup)
+        elif session is None:
+            return JSONResponse({"messages": [], "known": False})   # another instance holds it: send the whole match again
+        for index, message in messages:
+            if index < session.seen:
+                continue                                  # already taken in: a batch sent twice counts once
+            session.seen = index + 1
+            if message.get("type") in ("event", "round_end"):    # pictures stay on the socket: too large to post
+                await session.on_message({**message, "match_id": form.match_id})
+        wait = SYNC_WAIT if account.adaptive else 2.0
+        return JSONResponse({"messages": await session.settle(wait), "known": True})
+
     last_design: dict[str, float] = {}  # shortcut: per-instance memory, like last_line above
 
     @app.post("/studio/design")
@@ -761,6 +845,7 @@ def create_app(
             session.campaign = None
         session.user = account.user
         session.adaptive = account.adaptive
+        session.fairness = fairness
         session.remember_player = account.plan == "pro"
         session.tz = tz
         if is_new and whop.enabled():

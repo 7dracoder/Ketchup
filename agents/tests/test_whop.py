@@ -216,8 +216,11 @@ async def test_a_free_player_gets_no_reads_and_no_rewrites(tmp_path, whop_on):
                 await play_round(game, "m_001", number)
             await game.drain(0.4)
     kinds = {m["type"] for m in game.got}
-    assert "player_read" not in kinds and "strategy_update" not in kinds
-    assert watcher.reads == 0 and watcher.warmed == 0
+    assert "player_read" not in kinds
+    assert watcher.reads == 0 and watcher.warmed == 0 and adapter.calls == []    # no model part runs
+    # The free plan keeps only the code-only fairness check, and its updates carry the difficulty meter.
+    for update in (m for m in game.got if m["type"] == "strategy_update"):
+        assert "difficulty" in update and all(change.get("kind") == "fairness" for change in update["changes"])
 
 
 async def test_a_paid_player_adapts_and_is_remembered_next_match(tmp_path, whop_on, monkeypatch):

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Client } from '../../../agents/sdk/js/client.js';
-import { ensureGuest, fetchRivalLine, gameSocketUrl, recordRound, withSession } from '../account/WhopAccount';
+import { ensureGuest, fetchRivalLine, httpRounds, recordRound, rivalSocket, withSession } from '../account/WhopAccount';
 import { MatchLayout } from '../ui/MatchLayout';
 import { GameHud } from '../ui/GameHud';
 import { confirmBonus, SponsorLayer, SponsorLink, SponsorMark, SponsorMarquee, sponsorMoment } from '../ui/Sponsor';
@@ -35,11 +35,13 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
 
   useEffect(() => {
     localMatch.current = custom ? '' : `${game}-${crypto.randomUUID()}`;
-    if (custom || !gameSocketUrl()) { setConnection('local'); return; }
+    const transport = custom ? null : rivalSocket();
+    if (!transport) { setConnection('local'); return; }
     let active = true;
     const setup = { ...details.setup, match_id: localMatch.current };
     const socket = new Client(setup, {
       bufferBeforeConnect: true,
+      WebSocket: transport.WebSocket,
       onMessage: (message) => {
         if (!active) return;
         if (message.type === 'campaign_reward') confirmBonus(message.points);
@@ -52,11 +54,9 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
     });
     agent.current = socket;
     void (async () => {
-      const url = gameSocketUrl();
-      if (!url) { setConnection('local'); return; }
       await ensureGuest();
       if (!active) return;
-      const connected = await socket.connect(5500, withSession(url));
+      const connected = await socket.connect(5500, withSession(transport.url));
       if (!connected && active) setConnection((status) => status === 'connected' ? status : 'local');
     })().catch(() => { if (active) setConnection('local'); });
     return () => {
@@ -84,9 +84,9 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
     setScore(next);
     setResult(winner);
     agent.current?.roundEnd({ round, winner, how: winner === 'none' ? 'draw' : 'win', score: next, brk: false });
-    if (!agent.current) void recordRound(localMatch.current, game, round, winner).then((points) => { if (points) confirmBonus(points); });
+    if (!agent.current || httpRounds()) void recordRound(localMatch.current, game, round, winner).then((points) => { if (points) confirmBonus(points); });
     if (winner === 'player') sponsorMoment(game === 'tile-tactics' ? 'Three in a row' : 'Round won');
-    if (!agent.current) void fetchRivalLine(game, round, winner, next.player, next.rival).then((line) => { if (line) setRivalNote(line); });
+    if (!agent.current || httpRounds()) void fetchRivalLine(game, round, winner, next.player, next.rival).then((line) => { if (line) setRivalNote(line); });
   };
 
   const playSignal = (player: Signal) => {

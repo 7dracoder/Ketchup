@@ -1,4 +1,4 @@
-import { RivalRadio } from '../ui/RivalRadio';
+import { RivalChat } from '../ui/RivalChat';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { ArmZone, MatchRenderState, RecordedShot, StrokeWing } from '@shared/contracts';
 import { TENNIS_MATCH_PLAN } from '@shared/agentProtocol';
@@ -847,7 +847,7 @@ export const LiveMatchView: React.FC = () => {
         </div>
       </header>
 
-      <RivalRadio line={rivalLine} />
+      <div className="tennis-rival-drawer"><RivalChat line={rivalLine} connection={agentStatus === 'connected' ? 'Rival connected' : agentStatus === 'mock' ? 'Local play' : 'Connecting rival…'} /></div>
 
       {/* Row 2: Section 9 & 19.2 Three-Column Body (expands to 30% / 40% / 30% during strategy pause) */}
       <div className="tennis-layout"
@@ -910,14 +910,17 @@ export const LiveMatchView: React.FC = () => {
 
         {/* Right slot: populated by <npc-panel side="right" match={matchId} paused?> */}
         <aside
+          className="rival-rail"
           style={{
-            display: isPaused || showSidePanels ? 'block' : 'none',
+            display: isPaused || showSidePanels ? 'flex' : 'none',
+            flexDirection: 'column',
             background: 'var(--surface)',
             borderLeft: '1px solid var(--border)',
             minHeight: 0,
             overflowY: 'auto',
           }}
         >
+          {!isPaused && <RivalChat line={rivalLine} connection={agentStatus === 'connected' ? 'Rival connected' : agentStatus === 'mock' ? 'Local play' : 'Connecting rival…'} />}
           <npc-panel
             ref={rightPanelRef}
             side="right"

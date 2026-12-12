@@ -628,6 +628,8 @@ def _check_strategy_update(setup: Message, message: Message) -> list[Problem]:
         problems += _check_values_named(message["new_values"], f"{kind}.new_values")
     if "checks" in message and not isinstance(message["checks"], list):
         problems.append(_problem("`checks` must be a list.", f"{kind}.checks", message["checks"]))
+    if "difficulty" in message:
+        problems += _check_difficulty(message["difficulty"], f"{kind}.difficulty")
 
     settings = message.get("settings")
     if settings is not None:
@@ -644,6 +646,27 @@ def _check_strategy_update(setup: Message, message: Message) -> list[Problem]:
             "The behaviour inside must carry the same `version` as the message.",
             f"{kind}.behaviour.version", behaviour.get("version"),
         ))
+    return problems
+
+
+def _check_difficulty(meter: Any, where: str) -> list[Problem]:
+    """`strategy_update.difficulty`: how hard the rival plays now, and the player's share of the fair window."""
+    if not isinstance(meter, dict):
+        return [_problem("`difficulty` must be an object.", where, meter)]
+    problems = []
+    for key in ("level", "was"):
+        if not isinstance(meter.get(key), int) or isinstance(meter.get(key), bool) or not 0 <= meter[key] <= 100:
+            problems.append(_problem(f"`{key}` must be a whole number from 0 to 100.", f"{where}.{key}", meter.get(key)))
+    if meter.get("move") not in ("up", "down", "hold"):
+        problems.append(_problem("`move` must be `up`, `down` or `hold`.", f"{where}.move", meter.get("move")))
+    share = meter.get("player_share")
+    if not _is_number(share) or not 0 <= share <= 1:
+        problems.append(_problem("`player_share` must be a number from 0 to 1.", f"{where}.player_share", share))
+    for key in ("won", "of"):
+        if not isinstance(meter.get(key), int) or meter[key] < 0:
+            problems.append(_problem(f"`{key}` must be a whole number, 0 or more.", f"{where}.{key}", meter.get(key)))
+    if "why" in meter and not isinstance(meter["why"], str):
+        problems.append(_problem("`why` must be one plain line of text.", f"{where}.why", meter["why"]))
     return problems
 
 
