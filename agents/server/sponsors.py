@@ -67,6 +67,7 @@ class Draft(BaseModel):
     audience: str = Field(max_length=120)
     message: str = Field(max_length=90)
     callout: str = Field(max_length=70)
+    tagline: str = Field(default="", min_length=0, max_length=32)  # the in-game callout burst
     cta: str = Field(max_length=28)
     url: str = Field(max_length=500)
     logo: str = Field(default="", min_length=0, max_length=273090)

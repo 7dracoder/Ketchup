@@ -20,6 +20,8 @@ import asyncio
 import importlib
 import json
 import os
+import random
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
@@ -70,6 +72,20 @@ class RoundForm(BaseModel):
     round: int = Field(ge=1, le=200)
     winner: Literal["player", "rival", "opponent", "none"]
     campaign: str | None = Field(default=None, max_length=80)
+
+
+class RivalForm(BaseModel):
+    """A finished round, for one rival line over HTTP when the game has no socket."""
+    model_config = ConfigDict(extra="forbid")
+    game: Literal["sky-stack", "dash-run", "tennis", "neon-drift", "orb-rush", "signal-duel", "tile-tactics"]
+    round: int = Field(ge=1, le=200)
+    winner: Literal["player", "rival", "opponent", "none"]
+    player: int = Field(default=0, ge=0, le=9999)
+    rival: int = Field(default=0, ge=0, le=9999)
+    campaign: str | None = Field(default=None, max_length=80)
+
+
+RIVAL_LINE_GAP = float(os.environ.get("NPC_RIVAL_LINE_SECONDS", "6"))
 
 
 def _load_part(name: str) -> Any:
@@ -536,6 +552,41 @@ def create_app(
             await run_in_threadpool(progress_store.round_ended, user_id, form.game,
                                     form.winner == "player", False, tz, bonus)
         return JSONResponse({"ok": True, "counted": fresh, "bonus": bonus[0] if bonus else 0})
+
+    # shortcut: per-instance memory; on Vercel each warm instance limits separately. Move to Postgres if cost matters.
+    last_line: dict[str, float] = {}
+
+    @app.post("/rival/line")
+    async def rival_line(request: Request) -> JSONResponse:
+        """The rival's commentary over HTTP. The game shows its own line first and swaps this in if it arrives."""
+        account = await whop.account_for(_token_from(request))
+        user_id = (account.user or {}).get("id")
+        if not user_id:
+            return JSONResponse({"line": None, "error": "Start playing first."}, status_code=401)
+        form = await sponsor_form(request, RivalForm)
+        if not (real_parts and claude.enabled() and account.adaptive):
+            return JSONResponse({"line": None, "why": "off"})  # same gate as the socket's model calls
+        now = time.monotonic()
+        if now - last_line.get(str(user_id), -RIVAL_LINE_GAP) < RIVAL_LINE_GAP:
+            return JSONResponse({"line": None, "why": "busy"})
+        last_line[str(user_id)] = now
+        sponsor = None
+        if form.campaign and random.random() < .4:
+            try:
+                item = await run_in_threadpool(sponsors.public, form.campaign)
+                if item["game"] == form.game:
+                    sponsor = {"brand": item["brand"], "tagline": item.get("tagline") or item["callout"]}
+            except Problem:
+                pass
+        from .config import WATCHER_MODEL
+        facts = {"game": form.game, "number": form.round, "winner": "rival" if form.winner == "opponent" else form.winner,
+                 "score": {"player": form.player, "rival": form.rival}}
+        try:
+            line = await asyncio.wait_for(claude.rival_line(WATCHER_MODEL, facts, sponsor), 6)
+        except (RuntimeError, TimeoutError, httpx.HTTPError) as problem:
+            print(f"[rival] No line: {type(problem).__name__}")
+            line = ""
+        return JSONResponse({"line": line or None, "sponsored": bool(sponsor and line)})
 
     @app.post("/rewards/redeem")
     async def redeem(request: Request) -> JSONResponse:

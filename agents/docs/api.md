@@ -18,7 +18,8 @@ Use `Authorization: Bearer <token>` on subsequent `/sponsor` requests, including
 - Editable JSON: `brand`, `description`, `audience`, `message`, `callout`, `cta`, HTTPS
   `url`, optional `logo` (empty string or static PNG data URL up to 200 KiB), `color`
   (`#rrggbb`), `game`, `points` (1–10), `dailyCap` (1–100), `budget` (1–100000),
-  `start` and `end` (inclusive UTC YYYY-MM-DD). The response adds `slug`, `status`,
+  `start` and `end` (inclusive UTC YYYY-MM-DD), and optional `tagline` (up to 32 characters,
+  shown as the in-game callout; games fall back to `callout`). The response adds `slug`, `status`,
   `plays`, `rounds`, `issued`, `clicks`.
 - Sky Stack, Dash Run and Neon Drift also accept optional `gameTitle` (44 characters),
   `item` (18 characters), `setting` (`sunset`, `midnight`, `lagoon`) and `difficulty`
@@ -43,6 +44,8 @@ No message changes: the existing checked `round_end` awards a bonus once per rou
 the match, limited by remaining player UTC daily points and campaign budget. Paused,
 expired and exhausted campaigns award nothing. Hosts without WebSockets take the same
 round over HTTP: `POST /rounds` with `{match_id,game,round,winner,campaign}` (see running.md).
+A game opened without `campaign` loads the live campaign for its `game` from `GET /campaigns`
+in the background and binds it the same way once it arrives.
 
 ## What a game does to plug in
 

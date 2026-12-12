@@ -6,7 +6,7 @@ import type { Difficulty } from '../engine/CustomGame';
 
 export interface CampaignDraft {
   gameTitle?: string; item?: string; difficulty?: Difficulty; setting?: 'sunset' | 'midnight' | 'lagoon';
-  brand: string; description: string; audience: string; message: string; callout: string;
+  brand: string; description: string; audience: string; message: string; callout: string; tagline?: string;
   logo: string; color: string; cta: string; url: string; game: Game['id'];
   points: number; dailyCap: number; budget: number; start: string; end: string;
 }

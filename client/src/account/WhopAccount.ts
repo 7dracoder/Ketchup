@@ -88,6 +88,24 @@ export async function recordRound(matchId: string, game: string, round: number, 
   }
 }
 
+/** The rival's AI line for a finished round, when the host has no game socket. Null when none comes back. */
+export async function fetchRivalLine(game: string, round: number, winner: string, player: number, rival: number): Promise<string | null> {
+  const base = agentHttpBase();
+  const token = getSessionToken();
+  if (!base || !token || !httpRounds()) return null;
+  try {
+    const response = await fetch(`${base}/rival/line`, {
+      method: 'POST', signal: AbortSignal.timeout(8000),
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ game, round, winner, player, rival, campaign: campaignSlug || undefined }),
+    });
+    const data = (await response.json()) as { line?: string | null };
+    return response.ok && data.line ? data.line : null;
+  } catch {
+    return null; // keep the local line
+  }
+}
+
 /** Unlock Pro with the owner's code. Resolves with an error message, or null once Pro is on. */
 export async function redeemCode(code: string): Promise<string | null> {
   const base = agentHttpBase();

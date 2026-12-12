@@ -4,6 +4,42 @@ import './Sponsor.css';
 
 export function confirmBonus(points: number) {
   window.dispatchEvent(new CustomEvent('campaign-reward', { detail: points }));
+  sponsorMoment(`+${points}`, true);
+}
+
+/** A big game moment (a won point, a lap, a combo). The sponsor's burst may pop for it. */
+export function sponsorMoment(label: string, force = false) {
+  window.dispatchEvent(new CustomEvent('sponsor-moment', { detail: { label, force } }));
+}
+
+const BURST_GAP_MS = 7000;
+let lastBurst = -BURST_GAP_MS;
+
+/** A comic-style callout with the sponsor's tagline, popped over the edge of the play area for ~1.6s. */
+export function SponsorBurst() {
+  const campaign = useCampaign();
+  const [burst, setBurst] = useState<{ id: number; label: string } | null>(null);
+  useEffect(() => {
+    if (!campaign) return;
+    let timer = 0;
+    const onMoment = (event: Event) => {
+      const { label, force } = (event as CustomEvent<{ label: string; force: boolean }>).detail;
+      const now = performance.now();
+      if (!force && now - lastBurst < BURST_GAP_MS) return; // not every event
+      lastBurst = now;
+      setBurst({ id: now, label });
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setBurst(null), 1700);
+    };
+    window.addEventListener('sponsor-moment', onMoment);
+    return () => { window.clearTimeout(timer); window.removeEventListener('sponsor-moment', onMoment); };
+  }, [campaign]);
+  if (!campaign || !burst) return null;
+  const tagline = campaign.tagline || `${campaign.brand} it!`;
+  return <div key={burst.id} className="sponsor-burst" role="status" style={{ '--sponsor': campaign.color } as CSSProperties}>
+    <strong>{tagline}</strong>
+    <span><b>{burst.label}</b> {campaign.brand}</span>
+  </div>;
 }
 
 function BonusReceipt() {

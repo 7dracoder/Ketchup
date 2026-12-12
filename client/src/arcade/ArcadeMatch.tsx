@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Client } from '../../../agents/sdk/js/client.js';
-import { ensureGuest, gameSocketUrl, httpRounds, recordRound, withSession } from '../account/WhopAccount';
+import { ensureGuest, fetchRivalLine, gameSocketUrl, httpRounds, recordRound, withSession } from '../account/WhopAccount';
 import { MatchLayout } from '../ui/MatchLayout';
 import { GameHud } from '../ui/GameHud';
-import { confirmBonus, SponsorLink, SponsorMarquee, SponsorStrip } from '../ui/Sponsor';
+import { confirmBonus, SponsorBurst, SponsorLink, SponsorMarquee, SponsorStrip, sponsorMoment } from '../ui/Sponsor';
 import type { CustomGame } from '../engine/CustomGame';
 import {
   ARCADE, SIGNALS, rivalTile, signalWinner, tilePosition, tileResult,
@@ -83,6 +83,8 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
     setResult(winner);
     agent.current?.roundEnd({ round, winner, how: winner === 'none' ? 'draw' : 'win', score: next, brk: false });
     if (!agent.current) void recordRound(localMatch.current, game, round, winner).then((points) => { if (points) confirmBonus(points); });
+    if (winner === 'player') sponsorMoment(game === 'tile-tactics' ? 'Three in a row' : 'Round won');
+    if (!agent.current) void fetchRivalLine(game, round, winner, next.player, next.rival).then((line) => { if (line) setRivalNote(line); });
   };
 
   const playSignal = (player: Signal) => {
@@ -163,6 +165,7 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
       connection={connection === 'connected' ? 'Rival connected' : connection === 'local' ? 'Local play' : 'Connecting rival…'}
       sponsor={<SponsorStrip connected={connection === 'connected' || httpRounds()} />}>
       <main className="arcade-match" style={{ '--game-art': `url(/art/${game}.webp)` } as React.CSSProperties}>
+        <SponsorBurst />
         <GameHud {...score} detail={`Round ${round} of ${total}`} pause={() => setPaused(!paused)} paused={paused} />
         {paused ? <div className="game-menu">
           <strong>Paused</strong>

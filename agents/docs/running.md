@@ -138,6 +138,7 @@ On the free plan the match runs as with `--no-adapt`: no reads, no rewrites, the
 | --- | --- |
 | `GET /me/progress?tz=<minutes>` | The lobby's data: account, streak, points, today's goal, milestones, recent points, rewards, and each game's rival notes (paid plan). Signed out: account and rewards only. |
 | `POST /rounds?tz=<minutes>` | Bearer token, body `{"match_id","game","round","winner","campaign"?}`. Records one finished live round when the game could not open `/ws`. Each round counts once per match; rounds 1–200. |
+| `POST /rival/line` | Bearer token, body `{"game","round","winner","player"?,"rival"?,"campaign"?}`. One short rival line from Claude (`server/claude.py`), for hosts without `/ws`. Same gate as the socket: needs `ANTHROPIC_API_KEY` and an adaptive player (Pro, or `NPC_FREE_PLAN_ADAPTS=1`); otherwise `{"line":null,"why":"off"}`. One line per player every `NPC_RIVAL_LINE_SECONDS` (6); sometimes it mentions the campaign's sponsor. |
 | `POST /rewards/redeem?tz=<minutes>` | Body `{"id": "streak_freeze" \| "bilt_reward"}`. Spends points; the Bilt reward also sends an order through `server/bilt.py`. |
 
 Progress is scored from `setup` and `round_end` on the game socket, for signed-in players only, and stored under `data/progress/`. The socket's `tz` parameter (minutes east of UTC; the client sends it) makes days the player's own.
