@@ -590,3 +590,8 @@ button { font: inherit; }
 
 .bilt-how summary { cursor: pointer; font-weight: 700; }
 .bilt-how p { margin-top: 8px; }
+
+.rival-radio { display: flex; align-items: center; gap: 12px; padding: 6px clamp(12px, 3vw, 40px); background: var(--surface); color: var(--ink); border-bottom: 1px solid var(--border); font-size: .875rem; }
+.rival-radio strong { color: var(--accent); }
+.rival-radio span { flex: 1; }
+.rival-radio button { flex-shrink: 0; }

@@ -31,7 +31,7 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
   const [rivalNote, setRivalNote] = useState('');
 
   useEffect(() => {
-    if (custom) return;
+    if (custom || !agentSocketUrl()) { setConnection('local'); return; }
     let active = true;
     const setup = { ...details.setup, match_id: `${game}-${crypto.randomUUID()}` };
     const socket = new Client(setup, {
@@ -63,7 +63,7 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
   }, [custom, details.setup, game, match]);
 
   const showStrategy = () => {
-    const client = agent.current;
+    const client = connection === 'connected' ? agent.current : null;
     if (client?.pending) {
       const update = client.pending;
       client.startRound();
@@ -85,12 +85,12 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
   const playSignal = (player: Signal) => {
     if (result !== null) return;
     showStrategy();
-    const client = agent.current;
+    const client = connection === 'connected' ? agent.current : null;
     const lastSignal = SIGNALS.find((signal) => signal === previous.current);
     const difficulty = custom?.difficulty;
-    const predictable = lastSignal && difficulty && difficulty !== 'standard';
+    const predictable = lastSignal && (difficulty === 'expert' || difficulty === 'relaxed' || Math.random() < .65);
     const localSignal = predictable
-      ? SIGNALS.find((signal) => signalWinner(signal, lastSignal) === (difficulty === 'expert' ? 'player' : 'rival'))
+      ? SIGNALS.find((signal) => signalWinner(signal, lastSignal) === (difficulty === 'relaxed' ? 'rival' : 'player'))
       : undefined;
     const [pick, rule] = client?.pick('rival', 'signal', [...SIGNALS], { last_signal: previous.current })
       ?? [localSignal ?? SIGNALS[Math.floor(Math.random() * SIGNALS.length)], false];
@@ -99,6 +99,9 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
     client?.event('signal_played', {
       round, by: 'rival', data: { signal: rival }, picked: { signal: rival }, byRule: rule ? ['signal'] : [],
     });
+    if (!client?.update?.plan?.length) setRivalNote(lastSignal && predictable
+      ? `I played ${signalNames[rival]} after your last ${signalNames[lastSignal]}.`
+      : `I played ${signalNames[rival]}. You went with ${signalNames[player]}.`);
     previous.current = player;
     setSignals({ player, rival });
     finish(signalWinner(player, rival));
@@ -109,7 +112,7 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
     if (board.every((mark) => mark === null)) showStrategy();
     const next = [...board];
     next[index] = 'player';
-    const client = agent.current;
+    const client = connection === 'connected' ? agent.current : null;
     const position = tilePosition(index);
     previous.current = position;
     client?.event('tile_played', { round, by: 'player', data: { position } });
@@ -123,6 +126,7 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
         return (chosen as Position | undefined) ?? legal[Math.floor(Math.random() * legal.length)];
       }, custom?.difficulty !== 'relaxed');
       next[square] = 'rival';
+      if (!client?.update?.plan?.length) setRivalNote(`You took tile ${index + 1}. I'll take tile ${square + 1}.`);
       client?.event('tile_played', {
         round, by: 'rival', data: { position: tilePosition(square) },
         picked: chosen ? { placement: chosen } : undefined, byRule: byRule ? ['placement'] : [],
@@ -152,7 +156,7 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
   };
 
   return (
-    <MatchLayout game={game} matchId={matchId}
+    <MatchLayout line={rivalNote || (game === 'signal-duel' ? 'Pick your first signal. Let’s see how you open.' : 'Your move. Three in a row takes the board.')} game={game} matchId={matchId}
       connection={connection === 'connected' ? 'Rival connected' : connection === 'local' ? 'Local play' : 'Connecting rival…'}
       sponsor={<SponsorStrip connected={connection === 'connected'} showLink={false}
         count={signals ? 1 : board.filter(mark => mark === 'player').length}
@@ -195,7 +199,6 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
             {signals ? <span>You chose {signalNames[signals.player]}. Rival chose {signalNames[signals.rival]}.</span> : null}
             {result !== null ? <strong>{result === 'none' ? 'Draw.' : result === 'player' ? 'You won the round.' : 'The rival won the round.'}</strong> : null}
             {complete ? <strong>{score.player === score.rival ? 'Match drawn.' : score.player > score.rival ? 'You won the match!' : 'The rival won the match.'}</strong> : null}
-            {rivalNote ? <span className="muted">Rival strategy · {rivalNote}</span> : null}
             {result !== null && <SponsorLink />}
           </div>
           {result !== null && <button className="btn btn-primary" type="button" onClick={next}>{complete ? 'Play again' : 'Next round'}</button>}

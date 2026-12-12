@@ -1,3 +1,4 @@
+import { RivalRadio } from './RivalRadio';
 import { useEffect, useState, type ReactNode } from 'react';
 import { agentHttpBase } from '../account/WhopAccount';
 import { TopBar, type Section } from './TopBar';
@@ -13,8 +14,8 @@ export function loadMatchPanels() {
   document.head.appendChild(script);
 }
 
-export function MatchLayout({ game, matchId, sponsor, connection, children }: {
-  game: Section; matchId: string; sponsor: ReactNode; connection: string; children: ReactNode;
+export function MatchLayout({ game, matchId, sponsor, connection, line, children }: {
+  line: string; game: Section; matchId: string; sponsor: ReactNode; connection: string; children: ReactNode;
 }) {
   const [cinema, setCinema] = useState(false);
   useEffect(() => {
@@ -41,6 +42,7 @@ export function MatchLayout({ game, matchId, sponsor, connection, children }: {
   return <>
     <TopBar section={game} right={<button className="btn btn-sm cinema" type="button" aria-pressed={cinema}
       onClick={() => setCinema(!cinema)}>{cinema ? 'Panels' : 'Cinema'} <kbd>F</kbd></button>} />
+    <RivalRadio line={line} />
     {cinema && sponsor}
     <div className={`match-layout${cinema ? ' is-cinema' : ''}`}>
       {panel('left')}

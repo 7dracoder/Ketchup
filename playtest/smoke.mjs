@@ -39,6 +39,7 @@ try {
     }
   }
   assert(played, 'Tennis did not finish a point.');
+  await page.getByRole('region', { name: 'Rival commentary' }).getByText(/Point \d+/).waitFor();
   console.log('Tennis: court loaded and one point scored');
 
   await page.goto(`${url}/signal-duel`);
@@ -99,6 +100,7 @@ try {
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
     await page.getByRole('button', { name: 'Resume', exact: true }).click();
     await page.getByRole('region', { name: 'Round result' }).waitFor({ timeout: 120_000 });
+    await page.getByRole('region', { name: 'Rival commentary' }).getByText(/You scored|boost pads/).waitFor();
     await page.getByRole('button', { name: 'Next round' }).click();
     await page.getByText(/Round 2 \/ 3/).waitFor();
     console.log(`${name}: 3D scene rendered, first round completed, and next round started`);

@@ -1,3 +1,4 @@
+import { RivalRadio } from '../ui/RivalRadio';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { ArmZone, MatchRenderState, RecordedShot, StrokeWing } from '@shared/contracts';
 import { TENNIS_MATCH_PLAN } from '@shared/agentProtocol';
@@ -88,6 +89,7 @@ export const LiveMatchView: React.FC = () => {
   const prevPhaseRef = useRef<MatchRenderState['phase']>('ready');
 
   const [phase, setPhase] = useState<MatchRenderState['phase']>('ready');
+  const [rivalLine, setRivalLine] = useState('Ready to serve? Let’s play.');
   const [score, setScore] = useState<MatchRenderState['score']>(matchStateRef.current.score);
   const [agentStatus, setAgentStatus] = useState<AgentConnectionStatus>('connecting');
   const [matchId, setMatchId] = useState<string>('');
@@ -130,6 +132,7 @@ export const LiveMatchView: React.FC = () => {
   }, []);
 
   const handleRestart = useCallback(() => {
+    setRivalLine('Ready to serve? Let’s play.');
     const engine = engineRef.current;
     const agent = agentRef.current;
     const brain = brainRef.current;
@@ -219,6 +222,7 @@ export const LiveMatchView: React.FC = () => {
         },
         onAgentRoundEnd: (roundEnd) => {
           agent.sendRoundEnd(roundEnd);
+          setRivalLine(`Point ${roundEnd.round}. ${roundEnd.winner === 'player' ? 'Nice point. You got past me.' : 'That point goes to me.'}`);
           setScore({ ...engine.getRenderState().score });
           if (roundEnd.winner === 'player' || roundEnd.winner === 'opponent') {
             const w = roundEnd.winner;
@@ -841,6 +845,7 @@ export const LiveMatchView: React.FC = () => {
         </div>
       </header>
 
+      <RivalRadio line={rivalLine} />
       <SponsorStrip count={hits} moment="Racket hit" connected={agentStatus === 'connected'} showLink />
 
       {/* Row 2: Section 9 & 19.2 Three-Column Body (expands to 30% / 40% / 30% during strategy pause) */}

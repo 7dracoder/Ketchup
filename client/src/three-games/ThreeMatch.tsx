@@ -117,7 +117,7 @@ export function ThreeMatch({ game, custom }: { game: ThreeGame; custom?: CustomG
   const showHeat = timed && (phase === 'playing' || phase === 'paused');
 
   useEffect(() => {
-    if (offline) return;
+    if (offline || !agentSocketUrl()) { setConnection('Local play'); return; }
     let active = true;
     const id = `${game}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const session = new Client({ ...details.setup, match_id: id }, {
@@ -176,13 +176,22 @@ export function ThreeMatch({ game, custom }: { game: ThreeGame; custom?: CustomG
   }, [phase, heat]);
 
   const start = (round: number) => {
-    const session = agent.current;
+    const session = connection === 'Connected' ? agent.current : null;
     session?.startRound();
-    const [approach, byRule] = session?.pick('rival', details.decision, options, { last_zone: lastZone.current }) ?? [options[0], false];
+    const opening = round === 1;
+    const chasing = heat.outcome === 'player';
+    const localPlan = game === 'orb-rush'
+      ? opening ? 'nearest' : chasing ? 'contest' : 'wide'
+      : opening ? 'balanced' : chasing ? 'fast_start' : 'late_charge';
+    const [approach, byRule] = session?.pick('rival', details.decision, options, { last_zone: lastZone.current }) ?? [localPlan, false];
     session?.event('rival_plan', { round, by: 'rival', data: { [details.decision]: approach },
       picked: { [details.decision]: approach }, byRule: byRule ? [details.decision] : [] });
     const note = session?.update?.plan?.[0];
-    if (typeof note === 'string') setRivalNote(note);
+    const calls: Record<string, string> = {
+      balanced: 'I’ll keep a steady pace.', fast_start: 'I’m pushing early this round.', late_charge: 'I’m saving my push for the finish.',
+      nearest: 'I’m heading for the closest crystal.', contest: 'I’m going after the crystals near you.', wide: 'I’ll sweep the outer crystals.',
+    };
+    setRivalNote(typeof note === 'string' ? note : `Round ${round}. ${calls[approach] || 'Let’s go.'}`);
     const nextHeat = createHeat(game, round, custom, approach);
     nextPaint.current = 0;
     resultSent.current = false;
@@ -214,6 +223,10 @@ export function ThreeMatch({ game, custom }: { game: ThreeGame; custom?: CustomG
       const next = { player: score.player + Number(heat.outcome === 'player'), rival: score.rival + Number(heat.outcome === 'rival') };
       agent.current?.roundEnd({ round: heat.round, winner: heat.outcome, score: next,
         how: heat.outcome === 'none' ? 'draw' : race ? 'finish_line' : game === 'orb-rush' ? 'orb_score' : 'time_up', brk: false });
+      const result = heat.outcome === 'player' ? 'You took it.' : heat.outcome === 'none' ? 'We tied.' : 'That one’s mine.';
+      const detail = heat.kind === 'neon-drift' ? `You hit ${heat.boosts} boost pads.`
+        : `You scored ${heat.playerScore} to my ${heat.rivalScore}.`;
+      setRivalNote(`Round ${heat.round}. ${result} ${detail}`);
       setScore(next);
       setPhase('result');
     }
@@ -235,7 +248,7 @@ export function ThreeMatch({ game, custom }: { game: ThreeGame; custom?: CustomG
   const roundResult = heat.outcome === 'none' ? 'Round tied' : heat.outcome === 'player' ? 'You won the round' : 'Rival won the round';
   const matchResult = score.player === score.rival ? 'Match tied' : score.player > score.rival ? 'You won the match' : 'Rival won the match';
   return (
-    <MatchLayout game={game} matchId={matchId} connection={`Rival · ${connection}`}
+    <MatchLayout line={rivalNote || `Ready for ${title}? Start the match when you’re ready.`} game={game} matchId={matchId} connection={`Rival · ${connection}`}
       sponsor={<SponsorStrip connected={connection === 'Connected'} showLink={false}
         count={heat.kind === 'neon-drift' ? heat.boosts : heat.playerScore}
         moment={item} />}>
@@ -276,7 +289,7 @@ export function ThreeMatch({ game, custom }: { game: ThreeGame; custom?: CustomG
                 {campaign && <p>Sponsored by {campaign.brand} · {campaign.message}</p>}
                 {phase === 'result' && (heat instanceof StackHeat || heat instanceof RunHeat) &&
                   <strong>{item} score · {heat.playerScore} – {heat.rivalScore}</strong>}
-                <p>{phase === 'ready' ? `${details.instructions} ${details.controls}` : rivalNote}</p>
+                <p>{phase === 'ready' ? `${details.instructions} ${details.controls}` : ''}</p>
                 <button className="btn btn-primary btn-lg" type="button" onClick={
                   phase === 'ready' ? () => start(1) : lastRound ? reset : () => start(heat.round + 1)
                 }>{phase === 'ready' ? 'Start match' : lastRound ? 'Play again' : 'Next round'}</button>
