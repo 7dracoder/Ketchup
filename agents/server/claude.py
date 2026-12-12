@@ -27,7 +27,11 @@ async def message(model: str, content: str | list[dict[str, Any]], system: str,
         "messages": [{"role": "user", "content": content}], "max_tokens": max_tokens,
     })
     if not reply.is_success:
-        raise RuntimeError(f"Claude Messages API returned HTTP {reply.status_code}")
+        try:
+            kind = reply.json().get("error", {}).get("message", "")[:160]
+        except ValueError:
+            kind = ""
+        raise RuntimeError(f"Claude Messages API returned HTTP {reply.status_code} {kind}".strip())
     return reply.json()
 
 

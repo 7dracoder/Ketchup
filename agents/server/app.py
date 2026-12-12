@@ -628,7 +628,7 @@ def create_app(
         try:
             design = studio_reply(await asyncio.wait_for(claude.studio_design(DESIGNER_MODEL, studio), 45))
         except (RuntimeError, TimeoutError, ValueError, httpx.HTTPError) as problem:
-            print(f"[studio] No design: {type(problem).__name__}")
+            print(f"[studio] No design: {type(problem).__name__}: {str(problem)[:120]}")
             design = None
         return JSONResponse({"design": design, **({} if design else {"why": "failed"})},
                             headers={"Cache-Control": "no-store"})
