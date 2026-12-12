@@ -79,7 +79,7 @@ export async function recordRound(matchId: string, game: string, round: number, 
     const response = await fetch(`${base}/rounds?tz=${tzOffset()}`, {
       method: 'POST', keepalive: true,
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ match_id: matchId, game, round, winner, campaign: query.get('campaign') || undefined }),
+      body: JSON.stringify({ match_id: matchId, game, round, winner, campaign: campaignSlug || undefined }),
     });
     const data = (await response.json()) as { bonus?: number };
     return response.ok ? data.bonus ?? 0 : 0;
@@ -160,13 +160,18 @@ export function tzOffset(): number {
   return typeof Date === 'function' ? -new Date().getTimezoneOffset() : 0;
 }
 
+let campaignSlug: string | null = null;
+/** The live campaign sponsoring this game (set by campaigns.ts), so its rounds earn the bonus. */
+export function setCampaignSlug(slug: string | null): void {
+  campaignSlug = slug;
+}
+
 /** Add the session token (if signed in) and the time zone to the game's WebSocket URL. */
 export function withSession(wsUrl: string): string {
   const token = getSessionToken();
   const params = [`tz=${tzOffset()}`];
   const query = hasWindow ? new URLSearchParams(window.location.search) : null;
-  const campaign = query?.get('campaign');
-  if (campaign && !query?.has('preview') && !query?.has('custom')) params.push(`campaign=${encodeURIComponent(campaign)}`);
+  if (campaignSlug && !query?.has('preview') && !query?.has('custom')) params.push(`campaign=${encodeURIComponent(campaignSlug)}`);
   if (token) params.push(`session=${encodeURIComponent(token)}`);
   return `${wsUrl}${wsUrl.includes('?') ? '&' : '?'}${params.join('&')}`;
 }

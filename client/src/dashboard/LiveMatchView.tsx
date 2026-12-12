@@ -112,7 +112,6 @@ export const LiveMatchView: React.FC = () => {
   const [armZone, setArmZone] = useState<ArmZone>('center');
   const [armWing, setArmWing] = useState<StrokeWing>('forehand');
   const [swingFlashActive, setSwingFlashActive] = useState(false);
-  const [hits, setHits] = useState(0);
   const [showSidePanels, setShowSidePanels] = useState(true);
   const [showPausedArcs, setShowPausedArcs] = useState(true);
 
@@ -147,7 +146,6 @@ export const LiveMatchView: React.FC = () => {
     roundWinnersRef.current.clear();
     seenShotIdsRef.current.clear();
     setRecentShots([]);
-    setHits(0);
     setPauseColoredArcs([]);
     setShowPausedArcs(true);
     setPhase('ready');
@@ -219,7 +217,6 @@ export const LiveMatchView: React.FC = () => {
       sink: {
         onAgentEvent: (evt) => {
           agent.sendEvent(evt);
-          if (evt.name === 'shot' && evt.by === 'player') setHits(n => n + 1);
         },
         onAgentRoundEnd: (roundEnd) => {
           agent.sendRoundEnd(roundEnd);
@@ -847,7 +844,7 @@ export const LiveMatchView: React.FC = () => {
       </header>
 
       <RivalRadio line={rivalLine} />
-      <SponsorStrip count={hits} moment="Racket hit" connected={agentStatus === 'connected' || httpRounds()} showLink />
+      <SponsorStrip connected={agentStatus === 'connected' || httpRounds()} showLink />
 
       {/* Row 2: Section 9 & 19.2 Three-Column Body (expands to 30% / 40% / 30% during strategy pause) */}
       <div className="tennis-layout"

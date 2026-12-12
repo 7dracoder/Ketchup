@@ -5,7 +5,7 @@ import driftSetup from '../../../agents/examples/neon-drift/setup.json';
 import orbSetup from '../../../agents/examples/orb-rush/setup.json';
 import stackSetup from '../../../agents/examples/sky-stack/setup.json';
 import runSetup from '../../../agents/examples/dash-run/setup.json';
-import { activeCampaign, isPreview } from '../account/campaigns';
+import { activeCampaign, isPreview, useCampaign } from '../account/campaigns';
 import { HEAT_SECONDS, RunHeat, StackHeat } from '../engine/Skyline';
 import { RunStage, StackStage } from './SkylineStages';
 import { ensureGuest, gameSocketUrl, httpRounds, recordRound, withSession } from '../account/WhopAccount';
@@ -92,7 +92,7 @@ function hud(heat: Heat) {
 
 export function ThreeMatch({ game, custom }: { game: ThreeGame; custom?: CustomGame }) {
   const details = definitions[game];
-  const campaign = activeCampaign();
+  const campaign = useCampaign();
   const title = custom?.title || campaign?.gameTitle || details.title;
   const item = campaign?.item || details.moment;
   const total = custom?.rounds ?? details.setup.plan.rounds;
@@ -252,9 +252,7 @@ export function ThreeMatch({ game, custom }: { game: ThreeGame; custom?: CustomG
   const matchResult = score.player === score.rival ? 'Match tied' : score.player > score.rival ? 'You won the match' : 'Rival won the match';
   return (
     <MatchLayout line={rivalNote || `Ready for ${title}? Start the match when you’re ready.`} game={game} matchId={matchId} connection={`Rival · ${connection}`}
-      sponsor={<SponsorStrip connected={connection === 'Connected' || httpRounds()} showLink={false}
-        count={heat.kind === 'neon-drift' ? heat.boosts : heat.playerScore}
-        moment={item} />}>
+      sponsor={<SponsorStrip connected={connection === 'Connected' || httpRounds()} />}>
       <main className="three-viewport" aria-label={`${title} 3D playfield`}>
           <GraphicsBoundary>
             <Canvas camera={{ position: race ? [0, 5.6, 11] : [0, 22, 17], fov: race ? 58 : 52 }} dpr={[1, 1.5]}

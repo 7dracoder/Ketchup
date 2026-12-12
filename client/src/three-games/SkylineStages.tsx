@@ -2,13 +2,13 @@ import { useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { RoundedBox, Stars } from '@react-three/drei';
 import { MathUtils, type Group, type Texture } from 'three';
-import { activeCampaign } from '../account/campaigns';
+import { useCampaign } from '../account/campaigns';
 import { useSponsorBoard } from '../scene/useSponsorBoard';
 import type { RunHeat, StackHeat } from '../engine/Skyline';
 import { Block, ContactShadow, Skyline } from './Stages';
 
 function City({ tower = false }: { tower?: boolean }) {
-  const setting = activeCampaign()?.setting ?? 'sunset';
+  const setting = useCampaign()?.setting ?? 'sunset';
   const sky = { sunset: '#ffac94', lagoon: '#79d6ee', midnight: '#30285d' }[setting];
   return <>
     <color attach="background" args={[sky]} />
@@ -48,7 +48,7 @@ function Floor({ width, color, map }: { width: number; color: string; map: Textu
 
 export function StackStage({ heat }: { heat: StackHeat }) {
   const map = useSponsorBoard();
-  const accent = activeCampaign()?.color ?? '#ff684d';
+  const accent = useCampaign()?.color ?? '#ff684d';
   const moving = useRef<Group>(null);
   const tower = useRef<Group>(null);
   useFrame(({ camera, size }, dt) => {
@@ -77,7 +77,7 @@ export function StackStage({ heat }: { heat: StackHeat }) {
 
 export function RunStage({ heat }: { heat: RunHeat }) {
   const map = useSponsorBoard();
-  const accent = activeCampaign()?.color ?? '#59e8f4';
+  const accent = useCampaign()?.color ?? '#59e8f4';
   const body = useRef<Group>(null);
   const legs = useRef<Group>(null);
   const arms = useRef<Group>(null);

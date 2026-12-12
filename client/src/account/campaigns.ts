@@ -1,5 +1,6 @@
+import { useSyncExternalStore } from 'react';
 import { marketplace } from './api';
-import { fetchAccount, getSessionToken } from './WhopAccount';
+import { fetchAccount, getSessionToken, setCampaignSlug } from './WhopAccount';
 import { GAMES, type Game } from '../lobby/catalog';
 import type { Difficulty } from '../engine/CustomGame';
 
@@ -75,8 +76,26 @@ export function previewCampaign(draft: CampaignDraft) {
 }
 
 let current: Placement | null = null;
+const listeners = new Set<() => void>();
 export const activeCampaign = () => current;
 export const isPreview = () => current?.status === 'draft';
+/** The campaign on screen. Re-renders when one arrives after the game has started. */
+export const useCampaign = () => useSyncExternalStore((on) => { listeners.add(on); return () => listeners.delete(on); }, activeCampaign);
+
+function show(placement: Placement, game: Game['id']) {
+  current = placement;
+  setCampaignSlug(placement.status === 'live' ? placement.slug : null);
+  document.title = `${placement.brand} · ${GAMES.find(g => g.id === game)!.title} | Ketchup`;
+  listeners.forEach((on) => on());
+}
+
+/** A plain game link plays with whichever live campaign sponsors that game. Never delays the game. */
+function findSponsor(game: Game['id']) {
+  void liveCampaigns().then(({ campaigns }) => {
+    const placement = campaigns.find(c => c.game === game && c.status === 'live' && c.url.startsWith('https://'));
+    if (placement && !current) show(placement, game);
+  }).catch(() => { /* no ads this time */ });
+}
 
 // Resolve the creative before mounting the scene. Ordinary games never wait for this API.
 export async function launchGame(game: Game['id'], mount: () => void) {
@@ -95,8 +114,7 @@ export async function launchGame(game: Game['id'], mount: () => void) {
       ]);
       if (placement.game !== game || placement.status !== (preview ? 'draft' : 'live')
         || !placement.url.startsWith('https://') || (!preview && placement.slug !== slug)) throw new Error();
-      current = placement;
-      document.title = `${placement.brand} · ${GAMES.find(g => g.id === game)!.title} | Ketchup`;
+      show(placement, game);
     } catch {
       const back = document.createElement('a');
       back.href = preview ? '/sponsor' : '/';
@@ -108,4 +126,5 @@ export async function launchGame(game: Game['id'], mount: () => void) {
     }
   }
   mount();
+  if (!preview && slug === null && !params.has('custom')) findSponsor(game);
 }

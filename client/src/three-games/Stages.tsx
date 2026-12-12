@@ -5,7 +5,7 @@ import { BackSide, Color, MathUtils, Matrix4, PerspectiveCamera, type Group, typ
 import { ARENA_LIMIT, type DriftHeat, type OrbHeat } from '../engine/ThreeArcade';
 import { useSponsorBoard } from '../scene/useSponsorBoard';
 import { DriftCourse, roadX, roadYaw } from './DriftCourse';
-import { activeCampaign } from '../account/campaigns';
+import { useCampaign } from '../account/campaigns';
 
 const RED = '#ff654a';
 const BLUE = '#59e8f4';
@@ -130,7 +130,7 @@ function DriftCamera({ heat }: { heat: DriftHeat }) {
 
 export function DriftStage({ heat }: { heat: DriftHeat }) {
   const board = useSponsorBoard();
-  const brand = activeCampaign();
+  const brand = useCampaign();
   const accent = brand?.color ?? RED;
   const sky = brand?.setting === 'midnight' ? '#31295e' : brand?.setting === 'lagoon' ? '#69cee0' : '#ec917f';
   const player = useRef<Group>(null);

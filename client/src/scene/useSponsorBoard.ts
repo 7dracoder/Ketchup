@@ -1,10 +1,13 @@
 import { useEffect, useMemo } from 'react';
-import { CanvasTexture, Color, SRGBColorSpace } from 'three';
-import { activeCampaign } from '../account/campaigns';
+import { useFrame } from '@react-three/fiber';
+import { CanvasTexture, Color, RepeatWrapping, SRGBColorSpace } from 'three';
+import { useCampaign } from '../account/campaigns';
+
+const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** One 4:1 sign shared by all boards in a venue. Never suspend play for the logo. */
 export function useSponsorBoard() {
-  const campaign = activeCampaign();
+  const campaign = useCampaign();
   const texture = useMemo(() => {
     if (!campaign) return null;
     const canvas = document.createElement('canvas');
@@ -24,8 +27,14 @@ export function useSponsorBoard() {
     const map = new CanvasTexture(canvas);
     map.colorSpace = SRGBColorSpace;
     map.anisotropy = 8;
+    map.wrapS = RepeatWrapping;
     return map;
   }, [campaign]);
+
+  // A slow marquee: only the texture offset moves, so nothing is redrawn or re-uploaded.
+  useFrame((_, dt) => {
+    if (texture && !still) texture.offset.x = (texture.offset.x + Math.min(dt, .1) * .08) % 1;
+  });
 
   useEffect(() => {
     if (!texture) return;

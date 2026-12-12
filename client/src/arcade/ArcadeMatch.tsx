@@ -3,7 +3,7 @@ import { Client } from '../../../agents/sdk/js/client.js';
 import { ensureGuest, gameSocketUrl, httpRounds, recordRound, withSession } from '../account/WhopAccount';
 import { MatchLayout } from '../ui/MatchLayout';
 import { GameHud } from '../ui/GameHud';
-import { confirmBonus, SponsorLink, SponsorStrip } from '../ui/Sponsor';
+import { confirmBonus, SponsorLink, SponsorMarquee, SponsorStrip } from '../ui/Sponsor';
 import type { CustomGame } from '../engine/CustomGame';
 import {
   ARCADE, SIGNALS, rivalTile, signalWinner, tilePosition, tileResult,
@@ -161,9 +161,7 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
   return (
     <MatchLayout line={rivalNote || (game === 'signal-duel' ? 'Pick your first signal. Let’s see how you open.' : 'Your move. Three in a row takes the board.')} game={game} matchId={matchId}
       connection={connection === 'connected' ? 'Rival connected' : connection === 'local' ? 'Local play' : 'Connecting rival…'}
-      sponsor={<SponsorStrip connected={connection === 'connected' || httpRounds()} showLink={false}
-        count={signals ? 1 : board.filter(mark => mark === 'player').length}
-        moment={game === 'tile-tactics' ? 'Tile placed' : signals ? `${signalNames[signals.player]} played` : 'Signal played'} />}>
+      sponsor={<SponsorStrip connected={connection === 'connected' || httpRounds()} />}>
       <main className="arcade-match" style={{ '--game-art': `url(/art/${game}.webp)` } as React.CSSProperties}>
         <GameHud {...score} detail={`Round ${round} of ${total}`} pause={() => setPaused(!paused)} paused={paused} />
         {paused ? <div className="game-menu">
@@ -172,6 +170,7 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
           <button className="btn btn-primary" onClick={() => setPaused(false)}>Resume play</button>
           <a href={custom ? '/create' : '/'} className="btn">{custom ? 'Game studio' : 'All games'}</a>
         </div> : <section className="stack arcade-board">
+          <SponsorMarquee />
           <h1>{custom?.title ?? details.title}</h1>
           <p className="muted arcade-rules">{details.rules}</p>
           {game === 'signal-duel' ? (
