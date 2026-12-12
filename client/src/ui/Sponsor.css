@@ -40,6 +40,8 @@ img.sponsor-mark { background: var(--surface); }
   user-select: none;
 }
 @media (pointer: coarse) { .three-viewport .sponsor-comment { bottom: 66px; } }
+/* The 2D page runs a little past the fold under the rival bar; keep both in view. */
+.arcade-match > .sponsor-comment, .arcade-match > .sponsor-badge { bottom: 56px; }
 .sponsor-comment .sponsor-mark { width: 34px; height: 34px; border-radius: 50%; box-shadow: 0 0 0 2px var(--surface); }
 .sponsor-comment p {
   position: relative;

@@ -3,7 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import { RoundedBox, Stars } from '@react-three/drei';
 import { BackSide, Color, MathUtils, Matrix4, PerspectiveCamera, type Group, type InstancedMesh, type Mesh, type Texture } from 'three';
 import { ARENA_LIMIT, type DriftHeat, type OrbHeat } from '../engine/ThreeArcade';
-import { useSponsorBoard, useSponsorMark } from '../scene/useSponsorBoard';
+import { useSponsorBoard, useSponsorMark, useSponsorSign } from '../scene/useSponsorBoard';
 import { DriftCourse, roadX, roadYaw } from './DriftCourse';
 import { useCampaign } from '../account/campaigns';
 
@@ -143,6 +143,7 @@ function DriftCamera({ heat }: { heat: DriftHeat }) {
 
 export function DriftStage({ heat }: { heat: DriftHeat }) {
   const board = useSponsorBoard();
+  const sign = useSponsorSign();
   const mark = useSponsorMark();
   const brand = useCampaign();
   const accent = brand?.color ?? RED;
@@ -185,7 +186,7 @@ export function DriftStage({ heat }: { heat: DriftHeat }) {
               gl_FragColor = vec4(mix(sky, vec3(1.,.96,.78), 1.-smoothstep(.054,.057,sun)),1.); }`} />
       </mesh>
       <DriftCourse markers={heat.markers} accent={accent} board={board} mark={mark} />
-      <group ref={player}><Kart color={accent} board={board} mark={mark} /></group>
+      <group ref={player}><Kart color={accent} board={sign} mark={mark} /></group>
       <group ref={rival}><Kart color={BLUE} mark={mark} /></group>
     </>
   );

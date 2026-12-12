@@ -60,6 +60,7 @@ function overlayLogo(map: CanvasTexture, logo: string, x: number, y: number, siz
     ctx.fill();
     ctx.drawImage(image, x + (size - w) / 2, y + (size - h) / 2, w, h);
     map.needsUpdate = true;
+    if (cached?.board === map) cached.sign.needsUpdate = true;
   };
   image.src = logo;
 }
@@ -96,12 +97,16 @@ function makeMark(brand: Brand) {
 }
 
 // One board and one mark per campaign, shared by every surface in every scene, so adding signs adds no textures.
-let cached: { campaign: Placement; board: CanvasTexture; mark: CanvasTexture } | null = null;
+let cached: { campaign: Placement; board: CanvasTexture; sign: CanvasTexture; mark: CanvasTexture } | null = null;
 function textures(campaign: Placement) {
   if (cached?.campaign !== campaign) {
     cached?.board.dispose();
     cached?.mark.dispose();
-    cached = { campaign, board: makeBoard(campaign), mark: makeMark(campaign) };
+    cached?.sign.dispose();
+    const board = makeBoard(campaign);
+    // Same picture, its own offset: small decals read better standing still. Shares the canvas.
+    const sign = board.clone();
+    cached = { campaign, board, sign, mark: makeMark(campaign) };
   }
   return cached;
 }
@@ -121,4 +126,10 @@ export function useSponsorBoard() {
 export function useSponsorMark() {
   const campaign = useCampaign();
   return campaign ? textures(campaign).mark : null;
+}
+
+/** The board picture, standing still: liveries, hurdles, floor paint, tower floors. */
+export function useSponsorSign() {
+  const campaign = useCampaign();
+  return campaign ? textures(campaign).sign : null;
 }
