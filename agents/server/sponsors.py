@@ -281,7 +281,7 @@ class Sponsors:
             status = campaign(self.owned(db, owner, slug), today())["status"]
             if status not in (("live", "scheduled") if paused else ("paused",)):
                 raise Problem(409, "Campaign cannot change state.")
-            db.execute("UPDATE campaigns SET paused=? WHERE slug=?", (paused, slug))
+            db.execute("UPDATE campaigns SET paused=? WHERE slug=?", (int(paused), slug))  # Postgres: integer column
             return campaign(self.owned(db, owner, slug), today())
 
     def checkout(self, owner, slug):
