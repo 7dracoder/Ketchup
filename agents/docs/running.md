@@ -137,6 +137,7 @@ On the free plan the match runs as with `--no-adapt`: no reads, no rewrites, the
 | `APP_ORIGINS` | Comma-separated game origins. Sign-in only redirects back to these. |
 | `SESSION_SECRET` | Signs tokens. Unset: random per process, so sign-ins end on restart. |
 | `NPC_FREE_PLAN_ADAPTS` | `1` gives free and signed-out players the adaptive opponent too. |
+| `NPC_STUDIO_SECONDS` | Game Studio allows one `/studio/design` call per player this often (default 3). |
 | `OWNER_UNLOCK_CODE` | Optional owner code for `POST /billing/code` and sponsor checkout. Server-side only; keep it long and random, and never put it in Vite or logs. |
 
 ## Progress and rewards
@@ -146,6 +147,7 @@ On the free plan the match runs as with `--no-adapt`: no reads, no rewrites, the
 | `GET /me/progress?tz=<minutes>` | The lobby's data: account, streak, points, today's goal, milestones, recent points, rewards, and each game's rival notes (paid plan). Signed out: account and rewards only. |
 | `POST /rounds?tz=<minutes>` | Bearer token, body `{"match_id","game","round","winner","campaign"?}`. Records one finished live round when the game could not open `/ws`. Each round counts once per match; rounds 1–200. |
 | `POST /rival/line` | Bearer token, body `{"game","round","winner","player"?,"rival"?,"campaign"?}`. One short rival line from Claude (`server/claude.py`), for hosts without `/ws`. Same gate as the socket: needs `ANTHROPIC_API_KEY` and an adaptive player (Pro, or `NPC_FREE_PLAN_ADAPTS=1`); otherwise `{"line":null,"why":"off"}`. One line per player every `NPC_RIVAL_LINE_SECONDS` (6); sometimes it mentions the campaign's sponsor. |
+| `POST /studio/design` | Bearer token, body `{"idea","draft"?,"context"?,"files"?}`. Game Studio's designer reads the idea and up to 5 uploads (images, PDF, text; 3.2 MB together) with Claude (`server/claude.py`) and returns the next draft. Nothing is stored. Same gate as `/rival/line`; one call per player every `NPC_STUDIO_SECONDS` (3). See api.md. |
 | `POST /rewards/redeem?tz=<minutes>` | Body `{"id": "streak_freeze" \| "bilt_reward"}`. Spends points; the Bilt reward also sends an order through `server/bilt.py`. |
 
 Progress is scored from `setup` and `round_end` on the game socket, for signed-in players only, and stored under `data/progress/`. The socket's `tz` parameter (minutes east of UTC; the client sends it) makes days the player's own.

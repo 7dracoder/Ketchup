@@ -54,6 +54,40 @@ round over HTTP: `POST /rounds` with `{match_id,game,round,winner,campaign,sourc
 A game opened without `campaign` loads the live campaign for its `game` from `GET /campaigns`
 in the background and binds it the same way once it arrives.
 
+## Game Studio (optional)
+
+`POST /studio/design` is the designer behind the arcade's Game Studio (`/create`). It needs a player
+`Authorization: Bearer <token>` (a guest token is fine; without one it returns 401). Nothing is stored:
+uploads are read for this one reply and dropped. The game still builds without it, from the browser's own reader.
+
+Body (JSON, at most 4.4 MB; checked by `check_studio_request` in `server/contract.py`):
+
+| Field | What |
+| --- | --- |
+| `idea` | The player's message, up to 600 characters. |
+| `draft` | Optional current draft: `template` (`neon-drift`, `sky-stack`, `dash-run`, `orb-rush`, `signal-duel`, `tile-tactics`), `title` (44 characters), `rounds` (1–9), `difficulty` (`relaxed`, `standard`, `expert`). |
+| `context` | Optional notes from earlier replies (up to 10, 240 characters each), so files are sent once. |
+| `files` | Up to 5 `{name, type, data}`, `data` base64. Types: `image/png`, `image/jpeg`, `image/webp`, `image/gif`, `application/pdf` (each up to 3 MB), `text/plain`, `text/markdown` (each up to 200 KB, UTF-8). Up to 3.2 MB together. The bytes must match the type. |
+
+An idea or at least one file is required. A bad body returns 422 `{design:null, error, problems}` with
+the contract's `{about, where, got}` problems; an oversized one returns 413.
+
+Images and PDFs go to Claude as vision and document blocks, and text files as text, through
+`server/claude.py`. Same gate as the socket's model calls: `ANTHROPIC_API_KEY` and an adaptive player
+(Pro, or `NPC_FREE_PLAN_ADAPTS=1`); otherwise `{design:null, why:"off"}`. One call per player every
+`NPC_STUDIO_SECONDS` (3), else `why:"busy"`; a failed call is `why:"failed"`.
+
+Reply `{design}`, cleaned by `studio_reply`:
+
+```json
+{"design": {"reply": "Your sketch shows a rooftop track. What should it be called?",
+            "draft": {"template": "neon-drift", "rounds": 5, "difficulty": "expert"},
+            "notes": ["sketch.png: a rooftop kart track"],
+            "suggestions": ["Call it Roof Rush"]}}
+```
+
+Invalid draft fields are dropped. The browser merges `draft` into its own and keeps `notes` as `context`.
+
 ## What a game does to plug in
 
 1. It describes itself in `setup`: its NPCs, the choices they make, the things that can happen, and the pictures it can send. That is 50 to 100 lines of JSON, written once.

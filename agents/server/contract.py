@@ -753,3 +753,146 @@ _CHECKS: dict[str, Callable[[Message, Message], list[Problem]]] = {
     "error": _check_error,
     "trace": _check_trace,
 }
+
+
+# ---------------------------------------------------------------------------
+# Game Studio: the chat that designs a custom game, with uploads for context
+# ---------------------------------------------------------------------------
+
+STUDIO_TEMPLATES = ("neon-drift", "sky-stack", "dash-run", "orb-rush", "signal-duel", "tile-tactics")
+STUDIO_DIFFICULTIES = ("relaxed", "standard", "expert")
+STUDIO_MAX_FILES = 5
+# Vercel refuses request bodies over 4.5 MB, and base64 adds a third, so the decoded total stays near 3 MB.
+# The client shrinks images before it sends them.
+STUDIO_MAX_BODY = 4_400_000
+STUDIO_MAX_FILE_BYTES = 3_000_000
+STUDIO_MAX_TOTAL_BYTES = 3_200_000
+STUDIO_MAX_TEXT_BYTES = 200_000
+STUDIO_TEXT_CHARS = 20_000  # what the model reads of each text file
+STUDIO_IMAGE_TYPES = ("image/png", "image/jpeg", "image/webp", "image/gif")
+STUDIO_TEXT_TYPES = ("text/plain", "text/markdown")
+STUDIO_PDF = "application/pdf"
+_MAGIC = {
+    "image/png": (b"\x89PNG\r\n\x1a\n",), "image/jpeg": (b"\xff\xd8\xff",), "image/gif": (b"GIF87a", b"GIF89a"),
+    "application/pdf": (b"%PDF-",),
+}
+
+
+def _clean(text: Any, limit: int) -> str:
+    """One line of plain text: no control characters, collapsed spaces, cut to `limit`."""
+    if not isinstance(text, str):
+        return ""
+    return " ".join("".join(c if c.isprintable() else " " for c in text).split())[:limit]
+
+
+def _studio_draft(draft: Any, where: str, problems: list[Problem] | None = None) -> dict[str, Any]:
+    """Keep only valid draft fields. With `problems`, report the bad ones instead of dropping them quietly."""
+    clean: dict[str, Any] = {}
+    if draft is None:
+        return clean
+    if not isinstance(draft, dict):
+        if problems is not None:
+            problems.append(_problem("`draft` must be an object.", where, draft))
+        return clean
+    checks = {
+        "template": lambda v: v in STUDIO_TEMPLATES,
+        "title": lambda v: isinstance(v, str) and 0 < len(_clean(v, 45)) <= 44,
+        "rounds": lambda v: type(v) is int and 1 <= v <= 9,
+        "difficulty": lambda v: v in STUDIO_DIFFICULTIES,
+    }
+    for key, value in draft.items():
+        if key in checks and value is not None and checks[key](value):
+            clean[key] = _clean(value, 44) if key == "title" else value
+        elif problems is not None and value is not None:
+            problems.append(_problem(f"Unknown or invalid draft field `{key}`.", f"{where}.{key}", value))
+    return clean
+
+
+def check_studio_request(body: Any) -> tuple[dict[str, Any], list[Problem]]:
+    """Check one `POST /studio/design` body. Returns the cleaned request (files decoded) and any problems."""
+    import base64
+    import binascii
+
+    if not isinstance(body, dict):
+        return {}, [_problem("The body must be a JSON object.", "", None)]
+    problems: list[Problem] = []
+    extra = set(body) - {"idea", "draft", "context", "files"}
+    if extra:
+        problems.append(_problem("Unknown fields.", ",".join(sorted(extra)), None))
+    idea = body.get("idea", "")
+    if not isinstance(idea, str) or len(idea) > 600:
+        problems.append(_problem("`idea` must be text of up to 600 characters.", "idea", None))
+        idea = ""
+    context = body.get("context") or []
+    if not isinstance(context, list) or len(context) > 10 or not all(isinstance(n, str) and len(n) <= 240 for n in context):
+        problems.append(_problem("`context` must be up to 10 notes of up to 240 characters.", "context", None))
+        context = []
+    draft = _studio_draft(body.get("draft"), "draft", problems)
+    files = body.get("files") or []
+    if not isinstance(files, list) or len(files) > STUDIO_MAX_FILES:
+        problems.append(_problem(f"Attach at most {STUDIO_MAX_FILES} files.", "files", len(files) if isinstance(files, list) else None))
+        files = []
+    decoded, total = [], 0
+    for index, item in enumerate(files):
+        where = f"files.{index}"
+        if not isinstance(item, dict) or set(item) - {"name", "type", "data"}:
+            problems.append(_problem("A file is {name, type, data}.", where, None))
+            continue
+        name, kind, data = _clean(item.get("name"), 120) or f"file {index + 1}", item.get("type"), item.get("data")
+        if kind not in (*STUDIO_IMAGE_TYPES, *STUDIO_TEXT_TYPES, STUDIO_PDF):
+            problems.append(_problem("Use PNG, JPEG, WebP, GIF, text, markdown or PDF.", f"{where}.type", kind))
+            continue
+        if not isinstance(data, str) or len(data) > STUDIO_MAX_FILE_BYTES * 4 // 3 + 4:
+            problems.append(_problem(f"Each file must be under {STUDIO_MAX_FILE_BYTES // 1_000_000} MB.", f"{where}.data", name))
+            continue
+        try:
+            raw = base64.b64decode(data, validate=True)
+        except (binascii.Error, ValueError):
+            problems.append(_problem("File data must be base64.", f"{where}.data", name))
+            continue
+        total += len(raw)
+        limit = STUDIO_MAX_TEXT_BYTES if kind in STUDIO_TEXT_TYPES else STUDIO_MAX_FILE_BYTES
+        if not raw or len(raw) > limit:
+            problems.append(_problem(f"`{name}` is empty or too large.", f"{where}.data", len(raw)))
+            continue
+        if kind == "image/webp":
+            looks_right = raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"
+        elif kind in _MAGIC:
+            looks_right = raw.startswith(_MAGIC[kind])
+        else:
+            try:
+                text = raw.decode("utf-8")
+                looks_right = "\x00" not in text
+            except UnicodeDecodeError:
+                looks_right = False
+        if not looks_right:
+            problems.append(_problem(f"`{name}` is not a valid {kind} file.", f"{where}.type", kind))
+            continue
+        entry = {"name": name, "type": kind}
+        if kind in STUDIO_TEXT_TYPES:
+            entry["text"] = raw.decode("utf-8")[:STUDIO_TEXT_CHARS]
+        else:
+            entry["data"] = data
+        decoded.append(entry)
+    if total > STUDIO_MAX_TOTAL_BYTES:
+        problems.append(_problem(f"Files together must be under {STUDIO_MAX_TOTAL_BYTES / 1_000_000:.1f} MB.", "files", total))
+    if not idea.strip() and not decoded:
+        problems.append(_problem("Send an idea or at least one file.", "idea", None))
+    return {"idea": idea.strip(), "draft": draft, "context": [_clean(n, 240) for n in context], "files": decoded}, problems
+
+
+def studio_reply(reply: Any) -> dict[str, Any] | None:
+    """Keep only the valid parts of the designer's reply. None when nothing usable came back."""
+    if not isinstance(reply, dict):
+        return None
+    text = _clean(reply.get("reply"), 400)
+    if not text:
+        return None
+    notes = reply.get("notes") if isinstance(reply.get("notes"), list) else []
+    chips = reply.get("suggestions") if isinstance(reply.get("suggestions"), list) else []
+    return {
+        "reply": text,
+        "draft": _studio_draft(reply.get("draft"), "draft"),
+        "notes": [n for n in (_clean(n, 200) for n in notes[:STUDIO_MAX_FILES + 3]) if n],
+        "suggestions": [c for c in (_clean(c, 40) for c in chips[:4]) if c],
+    }
