@@ -100,7 +100,7 @@
   mask-image: linear-gradient(90deg, transparent, black 12%, black 88%, transparent);
 }
 .ad-marquee > div { display: flex; flex: none; }
-.ad-marquee span { display: flex; align-items: center; gap: 8px; padding: 7px 26px; white-space: nowrap; font-size: 13px; color: var(--ink-2); }
+.ad-marquee > div > span { display: flex; align-items: center; gap: 8px; padding: 7px 26px; white-space: nowrap; font-size: 13px; color: var(--ink-2); }
 .ad-marquee b { color: var(--sponsor); font-size: 15px; font-weight: 850; letter-spacing: -.02em; text-transform: uppercase; }
 .ad-marquee .sponsor-mark { width: 22px; height: 22px; border-radius: 5px; }
 @media (prefers-reduced-motion: no-preference) {
