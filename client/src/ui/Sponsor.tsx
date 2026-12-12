@@ -1,5 +1,6 @@
 import { useEffect, useState, type CSSProperties } from 'react';
-import { isPreview, trackClick, useCampaign } from '../account/campaigns';
+import { isPreview, trackClick, useCampaign, type Placement } from '../account/campaigns';
+import { initials, inkOn } from '../scene/useSponsorBoard';
 import './Sponsor.css';
 
 export function confirmBonus(points: number) {
@@ -42,24 +43,6 @@ export function SponsorBurst() {
   </div>;
 }
 
-function BonusReceipt() {
-  const [earned, setEarned] = useState(0);
-  useEffect(() => {
-    let timer: number;
-    const onReward = (event: Event) => {
-      setEarned((event as CustomEvent<number>).detail);
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => setEarned(0), 4200);
-    };
-    window.addEventListener('campaign-reward', onReward);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('campaign-reward', onReward);
-    };
-  }, []);
-  return earned ? <strong role="status" className="bonus-receipt">+{earned} Ketchup {earned === 1 ? 'point' : 'points'} earned</strong> : null;
-}
-
 export function SponsorLink() {
   const campaign = useCampaign();
   if (!campaign) return null;
@@ -70,30 +53,92 @@ export function SponsorLink() {
   </a>;
 }
 
-/** The small line beside the game: who sponsors it and how points work. The ad itself lives in the game. */
-export function SponsorStrip({ connected, showLink = false }: { connected: boolean; showLink?: boolean }) {
+/** An animated ad band inside a 2D game board. Decorative: it never takes focus or clicks. */
+export function SponsorMarquee({ lines = false }: { lines?: boolean }) {
   const campaign = useCampaign();
   if (!campaign) return null;
-  const { brand, color, points, dailyCap } = campaign;
-  const preview = isPreview();
-  const terms = preview || campaign.status !== 'live' ? 'No points available'
-    : !connected ? 'Online play required for points'
-    : `Up to ${points} ${points === 1 ? 'pt' : 'pts'} per round · ${dailyCap} pts/day max`;
-  return <aside className="sponsor-strip" aria-label={`Sponsored by ${brand}`}
-    style={{ '--sponsor': color } as CSSProperties}>
-    <small>{preview ? 'Sponsor preview' : 'Sponsored by'}</small> <strong>{brand}</strong>
-    <div className="sponsor-terms">{!preview && <BonusReceipt />}{terms}</div>
-    {showLink && <SponsorLink />}
-  </aside>;
+  const { brand, color, callout, message } = campaign;
+  const copy = lines ? brandLines(campaign) : [callout || message];
+  const item = (text: string, key: number) => <span key={key}><SponsorMark campaign={campaign} /><b>{brand}</b>{text}</span>;
+  const track = Array.from({ length: Math.max(4, copy.length) }, (_, i) => item(copy[i % copy.length], i));
+  return <div className="ad-marquee" aria-hidden="true" style={{ '--sponsor': color } as CSSProperties}>
+    <div>{track}</div><div>{track}</div>
+  </div>;
 }
 
-/** An animated ad band inside a 2D game board. Decorative: it never takes focus or clicks. */
-export function SponsorMarquee() {
+/** What the brand does, one short line at a time. Falls back to the campaign copy. */
+export function brandLines(campaign: Placement) {
+  const lines = campaign.brand_lines?.length ? campaign.brand_lines
+    : [campaign.tagline, campaign.callout, campaign.message];
+  return [...new Set(lines.map(line => line?.trim()).filter(Boolean) as string[])];
+}
+
+const FIRST_MS = 2500, SHOW_MS = 5200, EVERY_MS = 11000;
+
+/** In-game comment bubbles from the sponsor, rotating through its brand lines. Never the same line twice in a row. */
+export function SponsorComments() {
+  const campaign = useCampaign();
+  const [comment, setComment] = useState<{ id: number; text: string; reward?: boolean } | null>(null);
+  useEffect(() => {
+    if (!campaign) return;
+    const lines = brandLines(campaign);
+    let index = Math.floor(Math.random() * lines.length);
+    let hide = 0;
+    const say = (text: string, reward = false) => {
+      setComment({ id: performance.now(), text, reward });
+      window.clearTimeout(hide);
+      hide = window.setTimeout(() => setComment(null), SHOW_MS);
+    };
+    // Distinct lines shown in order: the same line never shows back to back.
+    const next = () => { if (lines.length && !document.hidden) say(lines[index++ % lines.length]); };
+    const first = window.setTimeout(next, FIRST_MS);
+    const timer = window.setInterval(next, EVERY_MS);
+    const onReward = (event: Event) => {
+      if (isPreview()) return;
+      const points = (event as CustomEvent<number>).detail;
+      say(`+${points} ${campaign.brand.toUpperCase()} · Ketchup ${points === 1 ? 'point' : 'points'} earned`, true);
+    };
+    window.addEventListener('campaign-reward', onReward);
+    return () => {
+      window.clearTimeout(first); window.clearTimeout(hide); window.clearInterval(timer);
+      window.removeEventListener('campaign-reward', onReward);
+      setComment(null);
+    };
+  }, [campaign]);
+  if (!campaign || !comment) return null;
+  return <div key={comment.id} className={`sponsor-comment${comment.reward ? ' is-reward' : ''}`} role="status"
+    style={{ '--sponsor': campaign.color } as CSSProperties}>
+    <SponsorMark campaign={campaign} />
+    <p><b>{campaign.brand} <small>{isPreview() ? 'Preview' : 'Sponsor'}</small></b>{comment.text}</p>
+  </div>;
+}
+
+/** The brand's logo, or a mark drawn from its name and colour when none was uploaded. */
+export function SponsorMark({ campaign }: { campaign: Placement }) {
+  if (campaign.logo) return <img className="sponsor-mark" src={campaign.logo} alt="" />;
+  const text = initials(campaign.brand);
+  const ink = inkOn(campaign.color);
+  return <svg className="sponsor-mark" viewBox="0 0 48 48" aria-hidden="true">
+    <rect width="48" height="48" rx="11" fill={campaign.color} />
+    <rect x="5" y="5" width="38" height="38" rx="8" fill="none" stroke={ink} strokeOpacity=".35" strokeWidth="2.4" />
+    <text x="24" y="25.5" textAnchor="middle" dominantBaseline="middle" fill={ink}
+      fontFamily="Inter, Arial, sans-serif" fontWeight="900" fontSize={text.length > 1 ? 20 : 28}>{text}</text>
+  </svg>;
+}
+
+/** A small logo in the corner of the play area. Tap it to visit the sponsor; it takes no game input. */
+export function SponsorBadge() {
   const campaign = useCampaign();
   if (!campaign) return null;
-  const { brand, logo, color, callout, message } = campaign;
-  const item = <span>{logo ? <img src={logo} alt="" /> : null}<b>{brand}</b>{callout || message}</span>;
-  return <div className="ad-marquee" aria-hidden="true" style={{ '--sponsor': color } as CSSProperties}>
-    <div>{item}{item}{item}{item}</div><div>{item}{item}{item}{item}</div>
-  </div>;
+  return <a className="sponsor-badge" href={campaign.url} target="_blank" rel="noopener noreferrer sponsored"
+    aria-label={`Visit ${campaign.brand} (opens a new tab)`} style={{ '--sponsor': campaign.color } as CSSProperties}
+    onPointerDown={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}
+    onClick={event => { event.stopPropagation(); if (!isPreview() && campaign.status === 'live') trackClick(campaign.slug); }}>
+    <SponsorMark campaign={campaign} /><span>{campaign.brand}</span><span aria-hidden="true">↗</span>
+  </a>;
+}
+
+/** Everything the sponsor shows inside a game: callouts, comments and the corner logo. */
+export function SponsorLayer() {
+  return <><SponsorBurst /><SponsorComments /><SponsorBadge /></>;
 }

@@ -14,8 +14,8 @@ export function loadMatchPanels() {
   document.head.appendChild(script);
 }
 
-export function MatchLayout({ game, matchId, sponsor, connection, line, children }: {
-  line: string; game: Section; matchId: string; sponsor: ReactNode; connection: string; children: ReactNode;
+export function MatchLayout({ game, matchId, connection, line, children }: {
+  line: string; game: Section; matchId: string; connection: string; children: ReactNode;
 }) {
   const [cinema, setCinema] = useState(false);
   useEffect(() => {
@@ -34,7 +34,6 @@ export function MatchLayout({ game, matchId, sponsor, connection, line, children
   const panel = (side: 'left' | 'right') => {
     const you = side === 'left';
     return <aside className="match-panel" aria-label={you ? 'Player habits' : 'Rival tactics'}>
-      {you && !cinema && sponsor}
       {!you && <div className="match-connection" role="status">{connection}</div>}
       {matchId && <npc-panel side={side} match={matchId} />}
     </aside>;
@@ -43,7 +42,6 @@ export function MatchLayout({ game, matchId, sponsor, connection, line, children
     <TopBar section={game} right={<button className="btn btn-sm cinema" type="button" aria-pressed={cinema}
       onClick={() => setCinema(!cinema)}>{cinema ? 'Panels' : 'Cinema'} <kbd>F</kbd></button>} />
     <RivalRadio line={line} />
-    {cinema && sponsor}
     <div className={`match-layout${cinema ? ' is-cinema' : ''}`}>
       {panel('left')}
       {children}

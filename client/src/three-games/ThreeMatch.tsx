@@ -8,12 +8,12 @@ import runSetup from '../../../agents/examples/dash-run/setup.json';
 import { activeCampaign, isPreview, useCampaign } from '../account/campaigns';
 import { HEAT_SECONDS, RunHeat, StackHeat } from '../engine/Skyline';
 import { RunStage, StackStage } from './SkylineStages';
-import { ensureGuest, fetchRivalLine, gameSocketUrl, httpRounds, recordRound, withSession } from '../account/WhopAccount';
+import { ensureGuest, fetchRivalLine, gameSocketUrl, recordRound, withSession } from '../account/WhopAccount';
 import { DriftHeat, OrbHeat, ORB_SECONDS, ORB_TARGET, SECTOR_LENGTH, TRACK_LENGTH, zone, type Controls, type Pace, type Route, type Zone } from '../engine/ThreeArcade';
 import { MatchLayout } from '../ui/MatchLayout';
 import { MaterialReflections } from '../scene/MaterialReflections';
 import { GameHud } from '../ui/GameHud';
-import { confirmBonus, SponsorBurst, SponsorLink, SponsorStrip, sponsorMoment } from '../ui/Sponsor';
+import { confirmBonus, SponsorLayer, SponsorLink, sponsorMoment } from '../ui/Sponsor';
 import { difficultyFactor, type CustomGame } from '../engine/CustomGame';
 import { DriftStage, OrbStage } from './Stages';
 
@@ -260,10 +260,9 @@ export function ThreeMatch({ game, custom }: { game: ThreeGame; custom?: CustomG
   const roundResult = heat.outcome === 'none' ? 'Round tied' : heat.outcome === 'player' ? 'You won the round' : 'Rival won the round';
   const matchResult = score.player === score.rival ? 'Match tied' : score.player > score.rival ? 'You won the match' : 'Rival won the match';
   return (
-    <MatchLayout line={rivalNote || `Ready for ${title}? Start the match when you’re ready.`} game={game} matchId={matchId} connection={`Rival · ${connection}`}
-      sponsor={<SponsorStrip connected={connection === 'Connected' || httpRounds()} />}>
+    <MatchLayout line={rivalNote || `Ready for ${title}? Start the match when you’re ready.`} game={game} matchId={matchId} connection={`Rival · ${connection}`}>
       <main className="three-viewport" aria-label={`${title} 3D playfield`}>
-        <SponsorBurst />
+        <SponsorLayer />
           <GraphicsBoundary>
             <Canvas camera={{ position: race ? [0, 5.6, 11] : [0, 22, 17], fov: race ? 58 : 52 }} dpr={[1, 1.5]}
               onPointerDown={() => { if (phase === 'playing' && heat instanceof StackHeat) heat.drop(); }}

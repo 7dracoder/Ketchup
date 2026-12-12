@@ -13,11 +13,12 @@ import sqlite3
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from PIL import Image
 from . import hosted, publish
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, TypeAdapter, field_validator, model_validator
+from pydantic import (BaseModel, ConfigDict, Field, HttpUrl, StringConstraints, TypeAdapter,
+                      field_validator, model_validator)
 
 
 class Problem(Exception):
@@ -68,6 +69,9 @@ class Draft(BaseModel):
     message: str = Field(max_length=90)
     callout: str = Field(max_length=70)
     tagline: str = Field(default="", min_length=0, max_length=32)  # the in-game callout burst
+    # What the brand does, rotated as in-game comment bubbles.
+    brand_lines: list[Annotated[str, StringConstraints(min_length=1, max_length=80)]] = Field(
+        default_factory=list, max_length=12)
     cta: str = Field(max_length=28)
     url: str = Field(max_length=500)
     logo: str = Field(default="", min_length=0, max_length=273090)

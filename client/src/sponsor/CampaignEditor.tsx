@@ -271,6 +271,11 @@ export function CampaignEditor({ initial, company, demo, busy, close, save, prev
           <label>Tagline<input maxLength={32} placeholder={`${draft.brand.toUpperCase() || 'BRAND'} IT!`} value={draft.tagline ?? ''} onChange={e => update({ tagline: e.target.value })} />
             <small>Pops up in the game at big moments. Leave empty to use the callout.</small>
           </label>
+          <label>Brand lines<textarea rows={4} placeholder={'Earn points on rent\nNo annual fee'}
+            value={(draft.brand_lines ?? []).join('\n')}
+            onChange={e => update({ brand_lines: e.target.value.split('\n').slice(0, 12).map(line => line.slice(0, 80)) })} />
+            <small>One line per row, up to 12, about what you do. They rotate as comments inside the game.</small>
+          </label>
           <label>Call to action<input required maxLength={28} value={draft.cta} onChange={e => update({ cta: e.target.value })} /></label>
         </> : <>
           <div><h2>Set the schedule</h2><p>Campaign dates and daily limits use UTC.</p></div>

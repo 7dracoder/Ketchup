@@ -3,9 +3,9 @@ import { useFrame } from '@react-three/fiber';
 import { RoundedBox, Stars } from '@react-three/drei';
 import { MathUtils, type Group, type Texture } from 'three';
 import { useCampaign } from '../account/campaigns';
-import { useSponsorBoard } from '../scene/useSponsorBoard';
+import { useSponsorBoard, useSponsorMark } from '../scene/useSponsorBoard';
 import type { RunHeat, StackHeat } from '../engine/Skyline';
-import { Block, ContactShadow, Skyline } from './Stages';
+import { Block, ContactShadow, Decal, Skyline } from './Stages';
 
 function City({ tower = false }: { tower?: boolean }) {
   const setting = useCampaign()?.setting ?? 'sunset';
@@ -32,7 +32,7 @@ function Sign({ map, width }: { map: Texture; width: number }) {
   </mesh>;
 }
 
-function Floor({ width, color, map }: { width: number; color: string; map: Texture | null }) {
+function Floor({ width, color, map, mark }: { width: number; color: string; map: Texture | null; mark: Texture | null }) {
   return <>
     <Block at={[0, 0, 0]} size={[width, .72, 3.4]} color="#242543" />
     <Block at={[0, .32, 0]} size={[width + .05, .12, 3.45]} color={color} />
@@ -42,12 +42,14 @@ function Floor({ width, color, map }: { width: number; color: string; map: Textu
       {[-1, 0, 1].map(i => <Block key={i} at={[side * width / 2, 0, i * .8]} size={[.04, .4, .08]} color="#242543" />)}
     </group>)}
     {map ? <group position={[0, -.01, 1.71]}><Sign map={map} width={Math.min(2, width - .12)} /></group>
+      : mark && width > .9 ? [-1, 1].map(i => <Decal key={i} map={mark} at={[i * (width / 2 - .3), 0, 1.71]} size={[.4, .4]} />)
       : [-1, 0, 1].map(i => <Block key={i} at={[i * width * .3, 0, 1.71]} size={[width * .24, .3, .025]} color="#ffe2ad" glow />)}
   </>;
 }
 
 export function StackStage({ heat }: { heat: StackHeat }) {
   const map = useSponsorBoard();
+  const mark = useSponsorMark();
   const accent = useCampaign()?.color ?? '#ff684d';
   const moving = useRef<Group>(null);
   const tower = useRef<Group>(null);
@@ -68,15 +70,21 @@ export function StackStage({ heat }: { heat: StackHeat }) {
       <Block at={[0, -17.35, 0]} size={[4, 34, 3.4]} color="#272842" />
       {Array.from({ length: 9 }, (_, i) => <Block key={i} at={[0, -.7 - i * .55, 0]} size={[4.02, .17, 3.42]} color="#6e82bb" />)}
       {heat.floors.map((floor, i) => <group key={i} position={[floor.x, i * .75, 0]}>
-        <Floor width={floor.width} color={i % 2 ? accent : '#f6ede4'} map={i % 3 === 0 ? map : null} />
+        <Floor width={floor.width} color={i % 2 ? accent : '#f6ede4'} map={i % 2 === 0 ? map : null} mark={mark} />
       </group>)}
-      <group ref={moving}><Floor width={heat.top.width} color={accent} map={map} /></group>
+      <group ref={moving}><Floor width={heat.top.width} color={accent} map={map} mark={mark} /></group>
     </group>
+    {/* City billboards, off to the sides of the tower. */}
+    {map && <>
+      <group position={[-8.5, 1.5, -7]} rotation={[0, .45, 0]}><Sign map={map} width={6} /></group>
+      <group position={[9, -2.5, -9]} rotation={[0, -.2, 0]}><Sign map={map} width={7} /></group>
+    </>}
   </>;
 }
 
 export function RunStage({ heat }: { heat: RunHeat }) {
   const map = useSponsorBoard();
+  const mark = useSponsorMark();
   const accent = useCampaign()?.color ?? '#59e8f4';
   const body = useRef<Group>(null);
   const legs = useRef<Group>(null);
@@ -105,11 +113,16 @@ export function RunStage({ heat }: { heat: RunHeat }) {
         <Block at={[0, 1, 0]} size={[4.2, .1, 1.1]} color={accent} glow />
         {map && <group position={[0, .35, .52]}><Sign map={map} width={4} /></group>}
       </group>)}
+      {/* Track paint between the outer lane and the kerb. */}
+      {map && Array.from({ length: 12 }, (_, i) => <Decal key={`paint${i}`} map={map} at={[side * 4.25, .012, -11 - i * 22]}
+        size={[3.2, .8]} rotation={[-Math.PI / 2, 0, side * Math.PI / 2]} opacity={.7} />)}
     </group>)}
     {heat.gates.slice(heat.passed).map(gate => <group key={gate.distance} position={[0, 0, -gate.distance]}>
       {gate.hurdle && <>
         <Block at={[0, .4, 0]} size={[9.8, .8, .35]} color="#ea424a" />
         <Block at={[0, .69, .19]} size={[9.8, .12, .05]} color="#fff1ca" glow />
+        {map && [-1, 1].map(side => <Decal key={side} map={map} at={[side * 3, .36, .18]} size={[2, .5]} />)}
+        {mark && <Decal map={mark} at={[0, .36, .18]} size={[.5, .5]} />}
       </>}
       <group position={[gate.x, gate.hurdle ? 2.3 : 1, 0]}>
         <mesh><torusGeometry args={[.55, .075, 8, 32]} /><meshStandardMaterial color="#ffe193" emissive="#ffb52b" /></mesh>

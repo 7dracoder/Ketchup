@@ -162,7 +162,6 @@ button { font: inherit; }
 .match-panel { display: flex; flex-direction: column; }
 .match-panel npc-panel, .tennis-layout npc-panel { display: block; min-height: 340px; flex: 1; }
 .match-connection { padding: 12px 16px; font-size: 12px; color: var(--ink-3); }
-.match-panel .sponsor-strip { margin: 10px; }
 .match-layout main { min-width: 0; width: 100%; overflow-wrap: anywhere; }
 .tennis-stage, .arcade-match, .three-viewport { position: relative; min-width: 0; min-height: 0; isolation: isolate; }
 .arcade-match { display: grid; justify-items: center; align-content: center; padding: 100px 0 30px; background: var(--bg); min-height: calc(100dvh - 52px); }
@@ -592,6 +591,6 @@ button { font: inherit; }
 .rival-radio button { flex-shrink: 0; }
 
 /* /embed/<game>: the game alone inside another site's iframe. */
-.embed .topbar, .embed .match-panel, .embed .sponsor-strip { display: none; }
+.embed .topbar, .embed .match-panel { display: none; }
 .embed .match-layout { grid-template-columns: minmax(0, 1fr); min-height: 100dvh; }
 .embed .arcade-match { min-height: 100dvh; }
