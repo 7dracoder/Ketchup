@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { marketplace } from './api';
-import { fetchAccount, getSessionToken, setCampaignSlug } from './WhopAccount';
+import { fetchAccount, getSessionToken, setCampaignSlug, setCampaignSource } from './WhopAccount';
 import { GAMES, type Game } from '../lobby/catalog';
 import type { Difficulty } from '../engine/CustomGame';
 
@@ -12,7 +12,7 @@ export interface CampaignDraft {
 }
 export interface Campaign extends CampaignDraft {
   slug: string; status: 'draft' | 'scheduled' | 'live' | 'paused' | 'ended';
-  plays: number; rounds: number; issued: number; clicks: number;
+  plays: number; rounds: number; issued: number; clicks: number; sources?: Record<string, number>;
 }
 export type Placement = Omit<Campaign, 'plays' | 'rounds' | 'issued' | 'clicks' | 'audience' | 'budget' | 'start' | 'end'>;
 type Sponsor = { company: string; token: string };
@@ -63,8 +63,16 @@ export function trackClick(slug: string) {
 }
 
 const pathFor = (game: Game['id']) => GAMES.find(g => g.id === game)!.href;
-export const campaignUrl = (c: Placement) =>
-  `${location.origin}${pathFor(c.game)}?campaign=${encodeURIComponent(c.slug)}`;
+export const campaignUrl = (c: Placement, source = 'direct') =>
+  `${location.origin}${pathFor(c.game)}?campaign=${encodeURIComponent(c.slug)}&src=${source}`;
+/** The game alone, for an iframe on another site. */
+export const embedUrl = (c: Placement, source = 'embed') =>
+  `${location.origin}/embed/${c.game}?c=${encodeURIComponent(c.slug)}&src=${source}`;
+export type Publishing = {
+  shares: string[]; itch: { connected: boolean; user: string | null };
+  portals: { id: string; name: string; submit: string; steps: string[] }[];
+};
+export const publishOptions = () => sponsor<Publishing>('/publish');
 
 export function previewCampaign(draft: CampaignDraft) {
   const tab = window.open('about:blank', '_blank');
@@ -101,7 +109,10 @@ function findSponsor(game: Game['id']) {
 export async function launchGame(game: Game['id'], mount: () => void) {
   const params = new URLSearchParams(location.search);
   const preview = params.has('preview');
-  const slug = params.get('campaign');
+  const embedded = location.pathname.startsWith('/embed/');
+  if (embedded) document.documentElement.classList.add('embed');
+  const slug = params.get('campaign') ?? params.get('c');
+  setCampaignSource(params.get('src') || (embedded ? 'embed' : 'direct'));
   if (preview || slug !== null) {
     const root = document.getElementById('root')!;
     root.textContent = 'Loading campaign…';

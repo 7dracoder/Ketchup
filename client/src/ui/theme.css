@@ -590,3 +590,8 @@ button { font: inherit; }
 .rival-radio strong { color: var(--accent); }
 .rival-radio span { flex: 1; }
 .rival-radio button { flex-shrink: 0; }
+
+/* /embed/<game>: the game alone inside another site's iframe. */
+.embed .topbar, .embed .match-panel, .embed .sponsor-strip { display: none; }
+.embed .match-layout { grid-template-columns: minmax(0, 1fr); min-height: 100dvh; }
+.embed .arcade-match { min-height: 100dvh; }

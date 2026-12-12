@@ -37,7 +37,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from . import bilt, billing, google, hosted, keys, players, rewards, whop
+from . import bilt, billing, google, hosted, keys, players, publish, rewards, whop
 from . import claude
 from .profiles import ProfileStore, rival_notes
 from .progress import ProgressStore
@@ -72,6 +72,7 @@ class RoundForm(BaseModel):
     round: int = Field(ge=1, le=200)
     winner: Literal["player", "rival", "opponent", "none"]
     campaign: str | None = Field(default=None, max_length=80)
+    source: str | None = Field(default=None, max_length=24)
 
 
 class RivalForm(BaseModel):
@@ -449,6 +450,11 @@ def create_app(
             sponsors.checkout_result(checkout_id, url)
         return {"purchase_url": url}
 
+    @app.get("/sponsor/publish")
+    async def publish_options(request: Request):
+        owner(request)
+        return {"shares": publish.SHARES, "portals": publish.PORTALS, "itch": await publish.itch_status()}
+
     @app.post("/sponsor/campaigns/{slug}/pause")
     async def pause_campaign(request: Request, slug: str):
         return sponsors.pause(owner(request), slug, True)
@@ -540,7 +546,7 @@ def create_app(
         def bind():
             if not form.campaign or not marketplace_allowed(request):
                 return None
-            return sponsors.play(form.campaign, form.game)
+            return sponsors.play(form.campaign, form.game, source=publish.source_tag(form.source or "direct"))
 
         first, fresh, slug = await run_in_threadpool(claim_round, f"{user_id}:{form.match_id}", form.round, bind)
         if first:
@@ -710,6 +716,7 @@ def create_app(
         if is_new and slug:
             session.sponsors = sponsors
             session.campaign = slug
+            session.source = publish.source_tag(socket.query_params.get("src", "direct"))
         elif session.campaign and (session.campaign != slug or session.user != account.user
                                    or session.setup.get("game") != setup.get("game")):
             session.campaign = None

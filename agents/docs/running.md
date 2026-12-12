@@ -86,6 +86,13 @@ The two official frontends use the Vercel API; other deployments can set
 Watch streams are instance-local and subject to function timeouts. `WHOP_ENVIRONMENT`
 defaults to `sandbox` there too; set `production` only for live payments.
 
+## Publishing campaigns
+
+The sponsor desk's **Publish** panel gives each live campaign an iframe snippet (`/embed/<game>`),
+share links, and a portal build: a small HTML5 zip that runs the hosted game full screen and tags
+its plays with the portal. `vercel.json` lets only `/embed/*` be framed by other sites. Set
+`ITCHIO_API_KEY` to show the connected itch.io account; uploads use itch.io's `butler push`.
+
 ## Player accounts
 
 `POST /player/register` and `/player/login` take JSON with `username` (3–30 letters,
