@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import { isPreview, trackClick, useCampaign, type Placement } from '../account/campaigns';
 import { initials, inkOn } from '../scene/useSponsorBoard';
+import { brandArt } from '../account/sponsorLogos';
 import './Sponsor.css';
 
 export function confirmBonus(points: number) {
@@ -115,7 +116,10 @@ export function SponsorComments() {
 
 /** The brand's logo, or a mark drawn from its name and colour when none was uploaded. */
 export function SponsorMark({ campaign }: { campaign: Placement }) {
-  if (campaign.logo) return <img className="sponsor-mark" src={campaign.logo} alt="" />;
+  const art = brandArt(campaign.brand, campaign.logo);
+  if (art) return <span className="sponsor-mark is-art" style={{ background: art.plate, borderColor: campaign.color }}>
+    <img src={art.mark} alt="" />
+  </span>;
   const text = initials(campaign.brand);
   const ink = inkOn(campaign.color);
   return <svg className="sponsor-mark" viewBox="0 0 48 48" aria-hidden="true">
@@ -130,11 +134,15 @@ export function SponsorMark({ campaign }: { campaign: Placement }) {
 export function SponsorBadge() {
   const campaign = useCampaign();
   if (!campaign) return null;
+  const art = brandArt(campaign.brand, campaign.logo);
   return <a className="sponsor-badge" href={campaign.url} target="_blank" rel="noopener noreferrer sponsored"
     aria-label={`Visit ${campaign.brand} (opens a new tab)`} style={{ '--sponsor': campaign.color } as CSSProperties}
     onPointerDown={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}
     onClick={event => { event.stopPropagation(); if (!isPreview() && campaign.status === 'live') trackClick(campaign.slug); }}>
-    <SponsorMark campaign={campaign} /><span>{campaign.brand}</span><span aria-hidden="true">↗</span>
+    {art?.wide && !campaign.logo
+      ? <span className="sponsor-wordmark" style={{ background: art.plate }}><img src={art.wide} alt="" /></span>
+      : <><SponsorMark campaign={campaign} /><span>{campaign.brand}</span></>}
+    <span aria-hidden="true">↗</span>
   </a>;
 }
 

@@ -103,7 +103,9 @@ function show(placement: Placement, game: Game['id']) {
 /** A plain game link plays with whichever live campaign sponsors that game. Never delays the game. */
 function findSponsor(game: Game['id']) {
   void liveCampaigns().then(({ campaigns }) => {
-    const placement = campaigns.find(c => c.game === game && c.status === 'live' && c.url.startsWith('https://'));
+    // Several sponsors can back one game: each visit picks one, so the brands take turns.
+    const live = campaigns.filter(c => c.game === game && c.status === 'live' && c.url.startsWith('https://'));
+    const placement = live[Math.floor(Math.random() * live.length)];
     if (placement && !current) show(placement, game);
   }).catch(() => { /* no ads this time */ });
 }

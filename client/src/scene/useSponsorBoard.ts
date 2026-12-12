@@ -1,6 +1,7 @@
 import { useFrame } from '@react-three/fiber';
 import { CanvasTexture, Color, RepeatWrapping, SRGBColorSpace } from 'three';
 import { useCampaign, type Placement } from '../account/campaigns';
+import { brandArt } from '../account/sponsorLogos';
 
 const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -46,23 +47,21 @@ function texture(canvas: HTMLCanvasElement, repeat = false) {
   return map;
 }
 
-/** Puts the uploaded logo over the drawn mark once it loads. Never delays the game. */
-function overlayLogo(map: CanvasTexture, logo: string, x: number, y: number, size: number) {
-  if (!logo) return;
+/** Loads a logo and draws it once ready. Never delays the game. */
+function whenLoaded(src: string, map: CanvasTexture, draw: (ctx: CanvasRenderingContext2D, image: HTMLImageElement) => void) {
   const image = new Image();
   image.onload = () => {
-    const ctx = (map.image as HTMLCanvasElement).getContext('2d')!;
-    const scale = size * .84 / Math.max(image.width, image.height);
-    const w = image.width * scale, h = image.height * scale;
-    ctx.fillStyle = 'white';
-    ctx.beginPath();
-    ctx.roundRect(x, y, size, size, size * .22);
-    ctx.fill();
-    ctx.drawImage(image, x + (size - w) / 2, y + (size - h) / 2, w, h);
+    draw((map.image as HTMLCanvasElement).getContext('2d')!, image);
     map.needsUpdate = true;
     if (cached?.board === map) cached.sign.needsUpdate = true;
   };
-  image.src = logo;
+  image.src = src;
+}
+
+function contain(ctx: CanvasRenderingContext2D, image: HTMLImageElement, x: number, y: number, w: number, h: number) {
+  const scale = Math.min(w / (image.naturalWidth || w), h / (image.naturalHeight || h));
+  const iw = (image.naturalWidth || w) * scale, ih = (image.naturalHeight || h) * scale;
+  ctx.drawImage(image, x + (w - iw) / 2, y + (h - ih) / 2, iw, ih);
 }
 
 function makeBoard(brand: Brand) {
@@ -83,7 +82,24 @@ function makeBoard(brand: Brand) {
   ctx.textAlign = 'center';
   ctx.fillText(brand.brand, 625, 134, 740);
   const map = texture(canvas, true);
-  overlayLogo(map, brand.logo, 40, 40, 176);
+  const art = brandArt(brand.brand, brand.logo);
+  if (art) whenLoaded(art.wide ?? art.mark, map, (c, image) => {
+    // The official artwork on its own plate, with a brand-colour rule top and bottom.
+    c.fillStyle = art.plate;
+    c.fillRect(0, 0, 1024, 256);
+    c.fillStyle = brand.color;
+    c.fillRect(0, 0, 1024, 12);
+    c.fillRect(0, 244, 1024, 12);
+    if (art.wide) contain(c, image, 90, 46, 844, 164);
+    else {
+      contain(c, image, 60, 38, 180, 180);
+      c.fillStyle = '#ffffff';
+      c.font = '900 140px Inter, Arial, sans-serif';
+      c.textBaseline = 'middle';
+      c.textAlign = 'center';
+      c.fillText(brand.brand, 630, 134, 700);
+    }
+  });
   return map;
 }
 
@@ -92,7 +108,18 @@ function makeMark(brand: Brand) {
   canvas.width = canvas.height = 256;
   drawMark(canvas.getContext('2d')!, 8, 8, 240, brand);
   const map = texture(canvas);
-  overlayLogo(map, brand.logo, 8, 8, 240);
+  const art = brandArt(brand.brand, brand.logo);
+  if (art) whenLoaded(art.mark, map, (c, image) => {
+    c.clearRect(0, 0, 256, 256);
+    c.fillStyle = art.plate;
+    c.beginPath();
+    c.roundRect(8, 8, 240, 240, 52);
+    c.fill();
+    c.lineWidth = 10;
+    c.strokeStyle = brand.color;
+    c.stroke();
+    contain(c, image, 42, 42, 172, 172);
+  });
   return map;
 }
 

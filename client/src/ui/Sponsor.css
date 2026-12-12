@@ -1,6 +1,7 @@
 /* The sponsor lives inside the play area only: corner logo, comment bubbles, callouts. Nothing sits outside the game. */
 .sponsor-mark { display: block; flex: none; width: 28px; height: 28px; border-radius: 7px; object-fit: contain; }
-img.sponsor-mark { background: var(--surface); }
+.sponsor-mark.is-art { display: grid; place-items: center; box-sizing: border-box; border: 1.5px solid; overflow: hidden; }
+.sponsor-mark.is-art img { width: 72%; height: 72%; object-fit: contain; }
 
 /* Corner watermark: the one sponsor element that takes a tap. Small, so it never covers play. */
 .sponsor-badge {
@@ -22,6 +23,8 @@ img.sponsor-mark { background: var(--surface); }
   touch-action: manipulation;
   backdrop-filter: blur(4px);
 }
+.sponsor-wordmark { display: flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 999px; }
+.sponsor-wordmark img { display: block; height: 15px; max-width: 110px; object-fit: contain; }
 .sponsor-badge:hover, .sponsor-badge:focus-visible { opacity: 1; border-color: var(--sponsor); }
 .sponsor-badge:focus-visible { outline: 2px solid var(--sponsor); outline-offset: 2px; }
 @media (pointer: coarse) { .three-viewport .sponsor-badge { bottom: 66px; } }
@@ -40,6 +43,8 @@ img.sponsor-mark { background: var(--surface); }
   user-select: none;
 }
 @media (pointer: coarse) { .three-viewport .sponsor-comment { bottom: 66px; } }
+/* The tennis scene stacks its own layers; keep the sponsor above the court canvas. */
+.tennis-stage > :is(.sponsor-comment, .sponsor-badge, .sponsor-burst) { z-index: 40; }
 /* The 2D page runs a little past the fold under the rival bar; keep both in view. */
 .arcade-match > .sponsor-comment, .arcade-match > .sponsor-badge { bottom: 56px; }
 .sponsor-comment .sponsor-mark { width: 34px; height: 34px; border-radius: 50%; box-shadow: 0 0 0 2px var(--surface); }
