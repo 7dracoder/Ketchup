@@ -13,8 +13,8 @@ import { WebcamHudPip } from './WebcamHudPip';
 import { PlayerNav } from '../ui/PlayerNav';
 import { loadMatchPanels } from '../ui/MatchLayout';
 import { isPreview } from '../account/campaigns';
-import { confirmBonus, SponsorBurst, SponsorStrip, sponsorMoment } from '../ui/Sponsor';
-import { fetchRivalLine, httpRounds } from '../account/WhopAccount';
+import { confirmBonus, SponsorLayer, sponsorMoment } from '../ui/Sponsor';
+import { fetchRivalLine } from '../account/WhopAccount';
 
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
@@ -848,7 +848,6 @@ export const LiveMatchView: React.FC = () => {
       </header>
 
       <RivalRadio line={rivalLine} />
-      <SponsorStrip connected={agentStatus === 'connected' || httpRounds()} showLink />
 
       {/* Row 2: Section 9 & 19.2 Three-Column Body (expands to 30% / 40% / 30% during strategy pause) */}
       <div className="tennis-layout"
@@ -889,7 +888,7 @@ export const LiveMatchView: React.FC = () => {
         </aside>
 
         <main className="tennis-stage">
-          <SponsorBurst />
+          <SponsorLayer />
           <SceneSlot
             containerRef={sceneContainerRef}
             matchStateRef={matchStateRef}

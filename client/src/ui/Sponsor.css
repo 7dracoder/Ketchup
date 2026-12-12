@@ -1,20 +1,77 @@
-.sponsor-strip {
-  flex: none;
-  padding: 8px 12px;
-  border: 1px solid color-mix(in srgb, var(--sponsor) 38%, var(--border));
-  border-left: 3px solid var(--sponsor);
-  border-radius: var(--radius-sm);
+/* The sponsor lives inside the play area only: corner logo, comment bubbles, callouts. Nothing sits outside the game. */
+.sponsor-mark { display: block; flex: none; width: 28px; height: 28px; border-radius: 7px; object-fit: contain; }
+.sponsor-mark.is-art { display: grid; place-items: center; box-sizing: border-box; border: 1.5px solid; overflow: hidden; }
+.sponsor-mark.is-art img { width: 72%; height: 72%; object-fit: contain; }
+
+/* Corner watermark: the one sponsor element that takes a tap. Small, so it never covers play. */
+.sponsor-badge {
+  position: absolute;
+  z-index: 5;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px 4px 4px;
+  border: 1px solid color-mix(in srgb, var(--sponsor) 60%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  color: var(--ink);
+  font: 750 12px var(--font-sans);
+  text-decoration: none;
+  opacity: .82;
+  touch-action: manipulation;
+  backdrop-filter: blur(4px);
+}
+.sponsor-wordmark { display: flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 999px; }
+.sponsor-wordmark img { display: block; height: 15px; max-width: 110px; object-fit: contain; }
+.sponsor-badge:hover, .sponsor-badge:focus-visible { opacity: 1; border-color: var(--sponsor); }
+.sponsor-badge:focus-visible { outline: 2px solid var(--sponsor); outline-offset: 2px; }
+@media (pointer: coarse) { .three-viewport .sponsor-badge { bottom: 66px; } }
+
+/* In-game comment bubble, like a rival or commentator line, from the sponsor. Bottom-left, off the centre. */
+.sponsor-comment {
+  position: absolute;
+  z-index: 5;
+  left: 12px;
+  bottom: 12px;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: min(64%, 360px);
+  pointer-events: none;
+  user-select: none;
+}
+@media (pointer: coarse) { .three-viewport .sponsor-comment { bottom: 66px; } }
+/* The tennis scene stacks its own layers; keep the sponsor above the court canvas. */
+.tennis-stage > :is(.sponsor-comment, .sponsor-badge, .sponsor-burst) { z-index: 40; }
+/* The 2D page runs a little past the fold under the rival bar; keep both in view. */
+.arcade-match > .sponsor-comment, .arcade-match > .sponsor-badge { bottom: 56px; }
+.sponsor-comment .sponsor-mark { width: 34px; height: 34px; border-radius: 50%; box-shadow: 0 0 0 2px var(--surface); }
+.sponsor-comment p {
+  position: relative;
+  margin: 0;
+  padding: 7px 12px 8px;
+  border: 1px solid color-mix(in srgb, var(--sponsor) 55%, var(--border));
+  border-radius: var(--radius) var(--radius) var(--radius) 3px;
   background: var(--surface);
   color: var(--ink);
   font-size: 13px;
-  line-height: 1.35;
+  line-height: 1.3;
+  box-shadow: 3px 3px 0 var(--sponsor);
   overflow-wrap: anywhere;
 }
-header + .sponsor-strip { margin: 4px 10px; }
-.sponsor-strip small { font: 600 10px var(--font-mono); text-transform: uppercase; letter-spacing: .08em; color: var(--ink-3); }
-.sponsor-strip .sponsor-link { margin-top: 8px; }
-.sponsor-terms { color: var(--ink-2); font-size: 11px; margin-top: 2px; }
-.bonus-receipt { color: var(--green); margin-right: 10px; }
+.sponsor-comment b { display: block; color: var(--sponsor); font-size: 11px; font-weight: 850; text-transform: uppercase; letter-spacing: .04em; }
+.sponsor-comment small { color: var(--ink-3); font: 600 9px var(--font-mono); letter-spacing: .08em; }
+.sponsor-comment.is-reward p { color: var(--green); font-weight: 800; }
+@media (prefers-reduced-motion: no-preference) {
+  .sponsor-comment { animation: comment-in 5.2s ease-out both; }
+}
+@keyframes comment-in {
+  0% { opacity: 0; transform: translateY(10px) scale(.96); }
+  6%, 92% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: translateY(-4px); }
+}
 .btn.sponsor-link {
   max-width: 100%;
   height: auto;
@@ -43,17 +100,15 @@ header + .sponsor-strip { margin: 4px 10px; }
   mask-image: linear-gradient(90deg, transparent, black 12%, black 88%, transparent);
 }
 .ad-marquee > div { display: flex; flex: none; }
-.ad-marquee span { display: flex; align-items: center; gap: 8px; padding: 7px 26px; white-space: nowrap; font-size: 13px; color: var(--ink-2); }
+.ad-marquee > div > span { display: flex; align-items: center; gap: 8px; padding: 7px 26px; white-space: nowrap; font-size: 13px; color: var(--ink-2); }
 .ad-marquee b { color: var(--sponsor); font-size: 15px; font-weight: 850; letter-spacing: -.02em; text-transform: uppercase; }
-.ad-marquee img { width: 22px; height: 22px; object-fit: contain; background: var(--surface); border-radius: 5px; }
+.ad-marquee .sponsor-mark { width: 22px; height: 22px; border-radius: 5px; }
 @media (prefers-reduced-motion: no-preference) {
   .ad-marquee > div { animation: ad-scroll 26s linear infinite; will-change: transform; }
   .ad-marquee b { animation: ad-pulse 2.6s ease-in-out infinite; }
-  .bonus-receipt { animation: sponsor-in .22s ease-out; }
 }
 @keyframes ad-scroll { to { transform: translateX(-100%); } }
 @keyframes ad-pulse { 50% { opacity: .62; } }
-@keyframes sponsor-in { from { opacity: 0; transform: translateX(-5px); } }
 
 /* Comic-style sponsor callout: slanted, jagged, punchy, off to the side of the action. */
 .sponsor-burst {
@@ -102,3 +157,12 @@ header + .sponsor-strip { margin: 4px 10px; }
   24%, 82% { opacity: 1; transform: rotate(-8deg) skewX(-10deg) scale(1); }
   100% { opacity: 0; transform: rotate(-8deg) skewX(-10deg) scale(1.06) translateY(-10px); }
 }
+
+/* Logos on the 2D boards: faint marks on empty tile backs and a small mark on each signal. Decorative only. */
+.tile-back { display: grid; place-items: center; width: 100%; height: 100%; pointer-events: none; }
+.tile-back .sponsor-mark { width: 38%; height: 38%; opacity: .2; filter: grayscale(.3); }
+.tile-grid .arcade-move:enabled:hover .tile-back .sponsor-mark { opacity: .34; }
+.signal-options .arcade-move { position: relative; }
+.move-sponsor { position: absolute; top: 7px; right: 7px; pointer-events: none; }
+.move-sponsor .sponsor-mark { width: 18px; height: 18px; border-radius: 5px; opacity: .75; }
+.arcade-board .ad-marquee:last-child { margin-top: 4px; }

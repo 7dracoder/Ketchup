@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Client } from '../../../agents/sdk/js/client.js';
-import { ensureGuest, fetchRivalLine, gameSocketUrl, httpRounds, recordRound, withSession } from '../account/WhopAccount';
+import { ensureGuest, fetchRivalLine, gameSocketUrl, recordRound, withSession } from '../account/WhopAccount';
 import { MatchLayout } from '../ui/MatchLayout';
 import { GameHud } from '../ui/GameHud';
-import { confirmBonus, SponsorBurst, SponsorLink, SponsorMarquee, SponsorStrip, sponsorMoment } from '../ui/Sponsor';
+import { confirmBonus, SponsorLayer, SponsorLink, SponsorMark, SponsorMarquee, sponsorMoment } from '../ui/Sponsor';
+import { useCampaign } from '../account/campaigns';
 import type { CustomGame } from '../engine/CustomGame';
 import {
   ARCADE, SIGNALS, rivalTile, signalWinner, tilePosition, tileResult,
@@ -30,6 +31,7 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
   const [board, setBoard] = useState<Board>(() => Array(9).fill(null));
   const [signals, setSignals] = useState<{ player: Signal; rival: Signal } | null>(null);
   const [rivalNote, setRivalNote] = useState('');
+  const campaign = useCampaign();
 
   useEffect(() => {
     localMatch.current = custom ? '' : `${game}-${crypto.randomUUID()}`;
@@ -162,10 +164,9 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
 
   return (
     <MatchLayout line={rivalNote || (game === 'signal-duel' ? 'Pick your first signal. Let’s see how you open.' : 'Your move. Three in a row takes the board.')} game={game} matchId={matchId}
-      connection={connection === 'connected' ? 'Rival connected' : connection === 'local' ? 'Local play' : 'Connecting rival…'}
-      sponsor={<SponsorStrip connected={connection === 'connected' || httpRounds()} />}>
-      <main className="arcade-match" style={{ '--game-art': `url(/art/${game}.webp)` } as React.CSSProperties}>
-        <SponsorBurst />
+      connection={connection === 'connected' ? 'Rival connected' : connection === 'local' ? 'Local play' : 'Connecting rival…'}>
+      <main className="arcade-match" style={{ '--game-art': `url(/art/${game}.webp)`, '--sponsor': campaign?.color } as React.CSSProperties}>
+        <SponsorLayer />
         <GameHud {...score} detail={`Round ${round} of ${total}`} pause={() => setPaused(!paused)} paused={paused} />
         {paused ? <div className="game-menu">
           <strong>Paused</strong>
@@ -187,6 +188,7 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
                       : <path d="M6 30v4m9-13v22m9-30v38m9-45v52m9-43v34m9-28v22m8-13v4" />}
                   </svg>
                   {signalNames[signal]}
+                  {campaign && <span className="move-sponsor" aria-hidden="true"><SponsorMark campaign={campaign} /></span>}
                 </button>
               ))}
             </div>
@@ -195,7 +197,8 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
               {board.map((mark, index) => (
                 <button key={index} type="button" className="btn arcade-move" data-mark={mark} aria-label={`Tile ${index + 1}${mark ? `, ${mark === 'player' ? 'X' : 'O'}` : ''}`}
                   disabled={mark !== null || result !== null} onClick={() => playTile(index)}>
-                  {mark === 'player' ? 'X' : mark === 'rival' ? 'O' : ''}
+                  {mark === 'player' ? 'X' : mark === 'rival' ? 'O'
+                    : campaign ? <span className="tile-back" aria-hidden="true"><SponsorMark campaign={campaign} /></span> : ''}
                 </button>
               ))}
             </div>
@@ -207,6 +210,7 @@ export function ArcadeMatch({ game, custom }: { game: ArcadeGame; custom?: Custo
             {result !== null && <SponsorLink />}
           </div>
           {result !== null && <button className="btn btn-primary" type="button" onClick={next}>{complete ? 'Play again' : 'Next round'}</button>}
+          <SponsorMarquee lines />
         </section>}
       </main>
     </MatchLayout>

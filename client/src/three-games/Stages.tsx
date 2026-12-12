@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { RoundedBox, Stars } from '@react-three/drei';
-import { BackSide, Color, MathUtils, Matrix4, PerspectiveCamera, type Group, type InstancedMesh, type Mesh } from 'three';
+import { BackSide, Color, MathUtils, Matrix4, PerspectiveCamera, type Group, type InstancedMesh, type Mesh, type Texture } from 'three';
 import { ARENA_LIMIT, type DriftHeat, type OrbHeat } from '../engine/ThreeArcade';
-import { useSponsorBoard } from '../scene/useSponsorBoard';
+import { useSponsorBoard, useSponsorMark, useSponsorSign } from '../scene/useSponsorBoard';
 import { DriftCourse, roadX, roadYaw } from './DriftCourse';
 import { useCampaign } from '../account/campaigns';
 
@@ -30,9 +30,22 @@ export function ContactShadow({ width, length }: { width: number; length: number
   );
 }
 
-function Kart({ color }: { color: string }) {
+/** A flat sponsor decal. Unlit, so it reads the same under every light. */
+export function Decal({ map, at, size, rotation = [0, 0, 0], opacity = 1 }: {
+  map: Texture; at: [number, number, number]; size: [number, number]; rotation?: [number, number, number]; opacity?: number;
+}) {
+  return <mesh position={at} rotation={rotation}>
+    <planeGeometry args={size} />
+    <meshBasicMaterial map={map} toneMapped={false} transparent={opacity < 1} opacity={opacity} depthWrite={opacity === 1} />
+  </mesh>;
+}
+
+function Kart({ color, board, mark }: { color: string; board?: Texture | null; mark?: Texture | null }) {
   return (
     <>
+      {/* Sponsor livery: the board across the rear wing, the mark on both flanks. */}
+      {board && <Decal map={board} at={[0, 1.09, 1.04]} size={[1.24, .31]} rotation={[-Math.PI / 2, 0, 0]} />}
+      {mark && [-1, 1].map(side => <Decal key={side} map={mark} at={[side * .8, .56, .1]} size={[.42, .42]} rotation={[0, side * Math.PI / 2, 0]} />)}
       <ContactShadow width={1.22} length={1.5} />
       <RoundedBox args={[1.68, .32, 2.6]} radius={.14} position={[0, .32, 0]}>
         <meshStandardMaterial color="#19182a" />
@@ -130,6 +143,8 @@ function DriftCamera({ heat }: { heat: DriftHeat }) {
 
 export function DriftStage({ heat }: { heat: DriftHeat }) {
   const board = useSponsorBoard();
+  const sign = useSponsorSign();
+  const mark = useSponsorMark();
   const brand = useCampaign();
   const accent = brand?.color ?? RED;
   const sky = brand?.setting === 'midnight' ? '#31295e' : brand?.setting === 'lagoon' ? '#69cee0' : '#ec917f';
@@ -170,9 +185,9 @@ export function DriftStage({ heat }: { heat: DriftHeat }) {
               sky += vec3(.25,.18,.08) * exp(-sun*10.);
               gl_FragColor = vec4(mix(sky, vec3(1.,.96,.78), 1.-smoothstep(.054,.057,sun)),1.); }`} />
       </mesh>
-      <DriftCourse markers={heat.markers} accent={accent} board={board} />
-      <group ref={player}><Kart color={accent} /></group>
-      <group ref={rival}><Kart color={BLUE} /></group>
+      <DriftCourse markers={heat.markers} accent={accent} board={board} mark={mark} />
+      <group ref={player}><Kart color={accent} board={sign} mark={mark} /></group>
+      <group ref={rival}><Kart color={BLUE} mark={mark} /></group>
     </>
   );
 }
@@ -213,11 +228,13 @@ function HoverBot({ color }: { color: string }) {
   );
 }
 
-function Crystal({ orb, phase }: { orb: OrbHeat['orbs'][number]; phase: number }) {
+function Crystal({ orb, phase, mark }: { orb: OrbHeat['orbs'][number]; phase: number; mark: Texture | null }) {
   const mesh = useRef<Mesh>(null);
+  const pad = useRef<Mesh>(null);
   useFrame(({ clock }) => {
     if (!mesh.current) return;
     mesh.current.visible = !orb.collected;
+    if (pad.current) pad.current.visible = !orb.collected;
     const t = clock.elapsedTime + phase;
     mesh.current.position.y = .65 + Math.sin(t * 3) * .14;
     mesh.current.rotation.set(.3 + t * .17, t * 1.5, .18);
@@ -232,12 +249,17 @@ function Crystal({ orb, phase }: { orb: OrbHeat['orbs'][number]; phase: number }
           <meshBasicMaterial color="#fff1ff" wireframe />
         </mesh>
       </mesh>
+      {mark && <mesh ref={pad} position={[0, .02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[.8, .8]} />
+        <meshBasicMaterial map={mark} toneMapped={false} transparent opacity={.85} depthWrite={false} />
+      </mesh>}
     </group>
   );
 }
 
 export function OrbStage({ heat }: { heat: OrbHeat }) {
   const board = useSponsorBoard();
+  const mark = useSponsorMark();
   const player = useRef<Group>(null);
   const rival = useRef<Group>(null);
   const playerBody = useRef<Group>(null);
@@ -285,12 +307,15 @@ export function OrbStage({ heat }: { heat: OrbHeat }) {
           ))}
           <Block at={[side * 9.15, .11, 0]} size={[.22, .23, 18.6]} color="#9c64ed" glow />
           <Block at={[0, .11, side * 9.15]} size={[18.6, .23, .22]} color="#9c64ed" glow />
-          {board && (
-            <mesh position={[side * 4.5, 1.05, -10]} rotation={[-.72, 0, 0]}>
-              <planeGeometry args={[8, 2]} />
-              <meshBasicMaterial map={board} toneMapped={false} />
-            </mesh>
-          )}
+          {board && <>
+            <Decal map={board} at={[side * 4.5, 1.05, -10]} size={[8, 2]} rotation={[-.72, 0, 0]} />
+            {/* Boards along both flanks and the near edge, facing up to the camera. */}
+            {[-4.5, 4.5].map(z => <Decal key={z} map={board} at={[side * 9.75, .25, z]} size={[4, 1]} rotation={[-Math.PI / 2, 0, side * Math.PI / 2]} />)}
+            <Decal map={board} at={[side * 4.5, .3, 10.3]} size={[6, 1.5]} rotation={[-1.35, 0, 0]} />
+          </>}
+          {/* Faint logos on the arena floor, in the four quarters, never at the centre. */}
+          {mark && [-1, 1].map(end => <Decal key={end} map={mark} at={[side * 5.6, .014, end * 5.6]} size={[2.2, 2.2]}
+            rotation={[-Math.PI / 2, 0, 0]} opacity={.32} />)}
         </group>
       ))}
       {[-1, 1].flatMap((side) => [-1, 1].map((end) => (
@@ -299,7 +324,7 @@ export function OrbStage({ heat }: { heat: OrbHeat }) {
           <Block at={[side * 9.65, .7, end * 9.65]} size={[.53, .08, .53]} color="#cf8aff" glow />
         </group>
       )))}
-      {heat.orbs.map((orb, index) => <Crystal key={index} orb={orb} phase={index} />)}
+      {heat.orbs.map((orb, index) => <Crystal key={index} orb={orb} phase={index} mark={mark} />)}
       <group ref={player}><ContactShadow width={1.04} length={.89} /><group ref={playerBody}><HoverBot color={RED} /></group></group>
       <group ref={rival}><ContactShadow width={1.04} length={.89} /><group ref={rivalBody}><HoverBot color={BLUE} /></group></group>
     </>

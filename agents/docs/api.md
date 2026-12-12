@@ -19,7 +19,10 @@ Use `Authorization: Bearer <token>` on subsequent `/sponsor` requests, including
   `url`, optional `logo` (empty string or static PNG data URL up to 200 KiB), `color`
   (`#rrggbb`), `game`, `points` (1–10), `dailyCap` (1–100), `budget` (1–100000),
   `start` and `end` (inclusive UTC YYYY-MM-DD), and optional `tagline` (up to 32 characters,
-  shown as the in-game callout; games fall back to `callout`). The response adds `slug`, `status`,
+  shown as the in-game callout; games fall back to `callout`), and optional `brand_lines` (up to
+  12 lines of 1–80 characters about what the brand does; games rotate them as in-game comment
+  bubbles, never the same line twice in a row, and fall back to `tagline`, `callout` and `message`).
+  The response adds `slug`, `status`,
   `plays`, `rounds`, `issued`, `clicks`.
 - Sky Stack, Dash Run and Neon Drift also accept optional `gameTitle` (44 characters),
   `item` (18 characters), `setting` (`sunset`, `midnight`, `lagoon`) and `difficulty`

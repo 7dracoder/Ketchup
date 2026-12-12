@@ -1,7 +1,8 @@
 import { useMemo } from 'react';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
-import { useSponsorBoard } from './useSponsorBoard';
+import { useSponsorBoard, useSponsorMark } from './useSponsorBoard';
+import { COURT } from '@shared/contracts';
 
 const DRACO_DECODER_PATH = '/models/draco/';
 useGLTF.setDecoderPath(DRACO_DECODER_PATH);
@@ -91,6 +92,7 @@ function rebrand(mesh: THREE.Mesh, board: THREE.CanvasTexture | null): void {
 export function CourtStadium() {
   const { scene } = useGLTF('/models/court_stadium.glb', DRACO_DECODER_PATH);
   const board = useSponsorBoard();
+  const mark = useSponsorMark();
 
   const cloned = useMemo(() => {
     const copy = scene.clone(true);
@@ -119,6 +121,12 @@ export function CourtStadium() {
   return (
     <group name="CourtStadium">
       <primitive object={cloned} />
+      {/* Sponsor logos painted on the apron beside the doubles lines, clear of the court. */}
+      {mark && [-1, 1].flatMap(side => [-8, -3, 3, 8].map(z => <mesh key={`${side},${z}`}
+        position={[side * (COURT.DOUBLES_HALF_W + 1.3), .006, z]} rotation={[-Math.PI / 2, 0, side * Math.PI / 2]}>
+        <planeGeometry args={[1.4, 1.4]} />
+        <meshBasicMaterial map={mark} toneMapped={false} transparent opacity={.6} depthWrite={false} />
+      </mesh>))}
     </group>
   );
 }

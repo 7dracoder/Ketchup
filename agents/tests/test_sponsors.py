@@ -268,3 +268,15 @@ def test_game_socket_awards(local, monkeypatch):
         assert c.get("/campaigns").json()["campaigns"] == []
         ledger = c.get("/me/progress", headers={"Authorization": "Bearer " + token}).json()["progress"]["ledger"]
         assert [entry["points"] for entry in ledger if "Acme" in entry["why"]] == [3, 2, 4]
+
+
+def test_brand_lines_are_kept_public_and_bounded(local):
+    client = local()
+    owner = auth(client)
+    lines = ["Earn points on rent", "No-fee card for renters"]
+    slug = client.post(PATH, headers=owner, json={**DRAFT, "brand_lines": lines}).json()["slug"]
+    client.post(f"{PATH}/{slug}/checkout", headers=owner)
+    assert client.get(f"/campaigns/{slug}").json()["brand_lines"] == lines
+    assert client.post(PATH, headers=owner, json=DRAFT).json()["brand_lines"] == []
+    for bad in (["x" * 81], [""], ["line"] * 13, "not a list"):
+        assert client.post(PATH, headers=owner, json={**DRAFT, "brand_lines": bad}).status_code == 422
