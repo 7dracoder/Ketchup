@@ -5,7 +5,11 @@
   "buildCommand": "npm --prefix client run build",
   "outputDirectory": "client/dist",
   "cleanUrls": true,
+  "functions": {
+    "api/index.py": { "maxDuration": 300, "includeFiles": "agents/{server/**,demo/tennis-screen/**}" }
+  },
   "rewrites": [
+    { "source": "/api/:path*", "destination": "/api/index" },
     { "source": "/3d", "destination": "/match" }
   ]
 }

@@ -1,0 +1,15 @@
+.env*
+**/.env*
+**/.venv/**
+**/__pycache__/**
+**/node_modules/**
+**/dist/**
+**/*.db*
+**/*.sqlite*
+.agents/
+.codex/
+.netlify/
+agents/data/
+agents/tests/
+playtest/
+blender/

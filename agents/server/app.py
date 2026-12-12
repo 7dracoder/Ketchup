@@ -32,7 +32,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from . import bilt, billing, google, keys, rewards, whop
+from . import bilt, billing, google, hosted, keys, players, rewards, whop
 from . import claude
 from .profiles import ProfileStore, rival_notes
 from .progress import ProgressStore
@@ -101,6 +101,9 @@ def create_app(
         """A guest just signed in: their streak, points, rival notes and Pro move to the real account."""
         if not guest_id or not guest_id.startswith("guest_") or guest_id == user_id:
             return
+        if hosted.enabled:
+            hosted.move_guest(guest_id, user_id)
+            return
         try:
             old, new = progress_store.path(guest_id), progress_store.path(user_id)
             if old.is_file() and not new.is_file():
@@ -161,6 +164,9 @@ def create_app(
 
     providers = {"whop": whop, "google": google}
 
+    def cookie_path(provider):
+        return urlparse(providers[provider].REDIRECT_URI).path.rsplit("/", 1)[0]
+
     def begin_login(return_to: str | None, guest: str | None, provider="whop") -> RedirectResponse | JSONResponse:
         if provider not in providers or not providers[provider].enabled():
             return JSONResponse({"error": "Sign-in is not set up on this server."}, status_code=404)
@@ -168,7 +174,7 @@ def create_app(
         state = parse_qs(urlparse(url).query)["state"][0]
         response = RedirectResponse(url, status_code=303, headers={"Cache-Control": "no-store"})
         response.set_cookie(
-            f"ketchup_{provider}_state", state, max_age=whop.PENDING_SECONDS, path=f"/auth/{provider}",
+            f"ketchup_{provider}_state", state, max_age=whop.PENDING_SECONDS, path=cookie_path(provider),
             secure=urlparse(providers[provider].REDIRECT_URI).scheme == "https", httponly=True, samesite="lax",
         )
         return response
@@ -215,7 +221,7 @@ def create_app(
         # The token rides in the fragment, which browsers never send to a server or put in logs.
         response = RedirectResponse(f"{back.split('#')[0]}#whop_session={token}", status_code=302,
                                     headers={"Cache-Control": "no-store"})
-        response.delete_cookie(oauth_cookie, path=f"/auth/{provider}")
+        response.delete_cookie(oauth_cookie, path=cookie_path(provider))
         return response
 
     # ------------------------------------------------------------ the paid plan (Whop checkout + webhook)
@@ -294,6 +300,17 @@ def create_app(
             error = exc.errors(include_input=False)[0]
             field = ".".join(map(str, error["loc"])) or "Form"
             raise Problem(422, f"{field}: {error['msg']}") from exc
+
+    @app.post("/player/{action}")
+    async def player_account(request: Request, action: str):
+        if action not in ("register", "login") or not whop.accounts_on():
+            raise Problem(404, "Player accounts are unavailable.")
+        form = await sponsor_form(request, players.PlayerForm)
+        user = await run_in_threadpool(players.authenticate, sponsors.db, form, action == "register")
+        guest = whop.read_token(_token_from(request))
+        if guest:
+            carry_over(guest["id"], user["id"])
+        return JSONResponse({"token": whop.make_token(user)}, headers={"Cache-Control": "no-store"})
 
     @app.post("/sponsor/register")
     async def register(request: Request):

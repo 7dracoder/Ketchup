@@ -16,6 +16,7 @@ import hashlib
 import json
 import re
 import threading
+from . import hosted
 from pathlib import Path
 from typing import Any
 
@@ -80,6 +81,8 @@ class ProgressStore:
         return self.folder / f"{_safe(user_id)}.json"
 
     def load(self, user_id: str) -> dict[str, Any]:
+        if hosted.enabled:
+            return {**_blank(), **(hosted.read("progress", user_id) or {})}
         try:
             data = json.loads(self.path(user_id).read_text(encoding="utf-8"))
             if isinstance(data, dict):
@@ -89,6 +92,9 @@ class ProgressStore:
         return _blank()
 
     def _write(self, user_id: str, data: dict[str, Any]) -> None:
+        if hosted.enabled:
+            hosted.write("progress", user_id, data)
+            return
         self.folder.mkdir(parents=True, exist_ok=True)
         path = self.path(user_id)
         tmp = path.with_suffix(".tmp")
@@ -150,7 +156,7 @@ class ProgressStore:
             self._earn(data, POINTS["daily_goal"], f"Daily goal: {goal['title']}", day)
 
     def match_started(self, user_id: str, game: str, tz: int = 0) -> None:
-        with _lock:
+        with _lock, hosted.transaction(user_id):
             data, day = self.load(user_id), local_day(tz)
             today = self._today(data, day)
             self._touch_day(data, day)
@@ -162,7 +168,7 @@ class ProgressStore:
 
     def round_ended(self, user_id: str, game: str, won: bool, after_adapting: bool, tz: int = 0,
                     bonus: tuple[int, str] | None = None) -> None:
-        with _lock:
+        with _lock, hosted.transaction(user_id):
             data, day = self.load(user_id), local_day(tz)
             today = self._today(data, day)
             self._touch_day(data, day)
@@ -194,7 +200,7 @@ class ProgressStore:
     def spend(self, user_id: str, points: int, why: str, record: dict[str, Any], tz: int = 0,
               add_freeze: bool = False) -> dict[str, Any] | None:
         """Take points for a reward. None when the balance is too low."""
-        with _lock:
+        with _lock, hosted.transaction(user_id):
             data, day = self.load(user_id), local_day(tz)
             if data["points"] < points:
                 return None

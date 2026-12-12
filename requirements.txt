@@ -1,0 +1,7 @@
+fastapi
+pydantic>=2
+uvicorn[standard]
+websockets
+httpx
+pillow
+psycopg[binary,pool]>=3.2,<4

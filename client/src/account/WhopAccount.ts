@@ -50,6 +50,9 @@ export function agentSocketUrl(): string | null {
   if (!hasWindow) return 'ws://localhost:8000/ws';
   const host = window.location.hostname;
   if (e.DEV || ['localhost', '127.0.0.1', '[::1]'].includes(host)) return `ws://${host}:8000/ws`;
+  if (host === 'ketchup-navy.vercel.app' || host === 'ketchup-arcade.netlify.app') {
+    return 'wss://ketchup-navy.vercel.app/api/ws';
+  }
   return null;
 }
 
@@ -115,6 +118,21 @@ export function withSession(wsUrl: string): string {
   if (campaign && !query?.has('preview') && !query?.has('custom')) params.push(`campaign=${encodeURIComponent(campaign)}`);
   if (token) params.push(`session=${encodeURIComponent(token)}`);
   return `${wsUrl}${wsUrl.includes('?') ? '&' : '?'}${params.join('&')}`;
+}
+
+export async function playerLogin(register: boolean, username: string, password: string) {
+  const base = agentHttpBase();
+  if (!base) throw new Error('Account server unavailable.');
+  const guest = getSessionToken();
+  const response = await fetch(`${base}/player/${register ? 'register' : 'login'}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...(guest ? { Authorization: `Bearer ${guest}` } : {}) },
+    body: JSON.stringify({ username, password }), signal: AbortSignal.timeout(15000),
+  });
+  const result = await response.json();
+  if (!response.ok || !result.token) throw new Error(result.error || 'Login failed. Please try again.');
+  write(result.token);
+  if (read() !== result.token) throw new Error('Allow site storage to stay signed in.');
+  window.location.assign('/profile');
 }
 
 export function signIn(provider: 'whop' | 'google'): void {

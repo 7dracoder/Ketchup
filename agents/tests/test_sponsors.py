@@ -44,6 +44,24 @@ def auth(client, email=ACCOUNT["email"]):
     return {"Authorization": "Bearer " + response.json()["token"]}
 
 
+def test_player_account_persists_separately_from_sponsor(local):
+    form = {"username": "ArcadePlayer", "password": "test-password"}
+    with local() as c:
+        sponsor = auth(c)
+        registered = c.post("/player/register", json=form)
+        assert registered.status_code == 200
+        user = whop.read_token(registered.json()["token"])
+        assert user["id"].startswith("player_")
+        assert c.post("/player/register", json=form).status_code == 409
+        assert c.get("/me", headers=sponsor).json()["signed_in"] is False
+    with local() as c:
+        login = c.post("/player/login", json={**form, "username": "arcadeplayer"})
+        player = {"Authorization": "Bearer " + login.json()["token"]}
+        assert c.get("/me", headers=player).json()["user"] == user
+        assert c.get(PATH, headers=player).status_code == 401
+        assert c.post("/player/login", json={**form, "password": "not-the-password"}).status_code == 401
+
+
 def test_orgs_and_credentials(local, tmp_path):
     with local() as c:
         a = auth(c)

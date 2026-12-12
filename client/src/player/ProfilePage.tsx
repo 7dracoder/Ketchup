@@ -88,7 +88,8 @@ function PlayerIdentity({ account }: { account?: AccountInfo }) {
       <div className="stack grow">
         <div className="row player-identity-title">
           <h2 className="section-title">{name}</h2>
-          {linked ? <span className="chip chip-green">{account?.user?.id.startsWith('google_') ? 'Google' : 'Whop'} linked</span> : null}
+          {linked && <span className="chip chip-green">{account?.user?.id.startsWith('player_') ? 'Signed in'
+            : account?.user?.id.startsWith('google_') ? 'Google linked' : 'Whop linked'}</span>}
           {account?.plan === 'pro' ? <span className="chip chip-amber">Rival Pass</span> : null}
         </div>
         <p className="muted arcade-rules">{linked

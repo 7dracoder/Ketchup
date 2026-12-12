@@ -48,7 +48,7 @@ ENVIRONMENT = os.environ.get("WHOP_ENVIRONMENT", "sandbox").strip().lower()
 API_BASE = os.environ.get(
     "WHOP_API_BASE", "https://api.whop.com" if ENVIRONMENT == "production" else "https://sandbox-api.whop.com"
 ).rstrip("/")
-from . import google
+from . import google, hosted
 
 CLIENT_ID = os.environ.get("WHOP_CLIENT_ID", "")
 CLIENT_SECRET = os.environ.get("WHOP_CLIENT_SECRET", "")
@@ -247,8 +247,12 @@ def authorize_url(return_to: str | None, guest: str | None = None, *, provider="
     verifier = secrets.token_urlsafe(64)
     state, nonce = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
     guest_user = read_token(guest) if guest else None
-    _pending[state] = {"provider": provider, "verifier": verifier, "nonce": nonce, "return_to": safe_return_to(return_to), "at": now,
+    pending = {"provider": provider, "verifier": verifier, "nonce": nonce, "return_to": safe_return_to(return_to), "at": now,
                        "guest_id": (guest_user or {}).get("id") if str((guest_user or {}).get("id", "")).startswith("guest_") else None}
+    if hosted.enabled:
+        hosted.save_login(state, pending, now - PENDING_SECONDS)
+    else:
+        _pending[state] = pending
     challenge = _b64(hashlib.sha256(verifier.encode("ascii")).digest())
     params = {
         "response_type": "code",
@@ -272,7 +276,7 @@ class SignInError(RuntimeError):
 async def finish_sign_in(code: str, state: str, *, client: httpx.AsyncClient | None = None,
                          provider="whop") -> tuple[str, str, str | None, str]:
     """Trade the code for the user. Returns (our session token, where to send them, the guest id it replaces, user id)."""
-    pending = _pending.pop(state, None)
+    pending = hosted.take_login(state) if hosted.enabled else _pending.pop(state, None)
     if pending is None or pending["provider"] != provider or time.time() - pending["at"] > PENDING_SECONDS:
         raise SignInError("The sign-in link expired or was already used. Try again.")
     if provider == "google":

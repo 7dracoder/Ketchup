@@ -727,7 +727,7 @@ const OWN_S = 8;          /* a setup this close to the moment the script connect
 const LIVE_MS = 1500;     /* a line this long after the first one is no longer part of the history sent on joining */
 
 function watchAddress() {
-  const address = new URL("/watch", import.meta.url);
+  const address = new URL("../watch", import.meta.url);
   address.protocol = address.protocol === "https:" ? "wss:" : "ws:";
   return address.href;
 }

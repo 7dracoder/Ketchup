@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from . import hosted
 
 ENVIRONMENT = os.environ.get("WHOP_ENVIRONMENT", "sandbox").strip().lower()
 API_BASE = os.environ.get(
@@ -80,10 +81,18 @@ class Entitlements:
             return {}
 
     def has(self, user_id: str | None) -> bool:
+        if hosted.enabled:
+            return bool(user_id and hosted.read("pro", user_id))
         return bool(user_id) and user_id in self._load()
 
     def grant(self, user_id: str, record: dict[str, Any]) -> bool:
         """Returns False when this payment was already applied (webhooks can repeat)."""
+        if hosted.enabled:
+            with hosted.transaction(user_id):
+                if (hosted.read("pro", user_id) or {}).get("payment_id") == record.get("payment_id"):
+                    return False
+                hosted.write("pro", user_id, record)
+                return True
         with _lock:
             data = self._load()
             if data.get(user_id, {}).get("payment_id") == record.get("payment_id"):

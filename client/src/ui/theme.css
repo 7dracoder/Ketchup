@@ -436,6 +436,12 @@ button { font: inherit; }
 .login-dialog h2 { margin: 0; letter-spacing: -.05em; font-size: 26px; }
 .login-dialog p { margin: 0 0 10px; color: var(--ink-2); }
 .login-dialog button { width: 100%; }
+.login-dialog form.stack { padding: 0; text-align: left; }
+.login-dialog label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; }
+.login-dialog input { width: 100%; padding: 12px; background: var(--bg); color: var(--ink); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); font: inherit; font-size: 16px; }
+.login-dialog input:focus { outline: 2px solid var(--accent); }
+.login-dialog .login-switch { color: var(--accent); border: none; background: transparent; font: inherit; font-weight: 650; cursor: pointer; }
+.login-dialog [role=alert] { color: var(--red); }
 .login-dialog .login-close, .login-dialog .login-guest { font: inherit; background: none; border: none; color: var(--ink-2); cursor: pointer; padding: 6px; }
 .login-dialog .login-close { position: absolute; right: 10px; top: 5px; width: 34px; font-size: 24px; }
 .login-dialog small { color: var(--ink-3); white-space: normal; }

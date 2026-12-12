@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from . import hosted
 from .interfaces import PlayerState
 
 
@@ -31,6 +32,8 @@ class ProfileStore:
         return self.folder / _safe(user_id) / f"{_safe(game.lower())}.json"
 
     def load(self, user_id: str, game: str) -> dict[str, Any] | None:
+        if hosted.enabled:
+            return self.games(user_id).get(_safe(game.lower()))
         path = self.path(user_id, game)
         if not path.is_file():
             return None
@@ -82,6 +85,12 @@ class ProfileStore:
             "matches": int(before.get("matches") or 0) + (1 if count_match else 0),
             "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
+        if hosted.enabled:
+            with hosted.transaction(user_id):
+                games = self.games(user_id)
+                games[path.stem] = record
+                hosted.write("profiles", user_id, games)
+            return path
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(record, indent=2), encoding="utf-8")
@@ -90,6 +99,8 @@ class ProfileStore:
 
     def games(self, user_id: str) -> dict[str, dict[str, Any]]:
         """Every game this player has a profile for, keyed by game name."""
+        if hosted.enabled:
+            return hosted.read("profiles", user_id) or {}
         folder = self.folder / _safe(user_id)
         out: dict[str, dict[str, Any]] = {}
         if folder.is_dir():

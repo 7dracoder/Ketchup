@@ -67,7 +67,28 @@ Set `ANTHROPIC_API_KEY` for the direct Messages API. Defaults are Claude Haiku 5
 
 `NPC_GUEST_PROGRESS=1` enables guest progress independently of Whop. `NPC_FREE_PLAN_ADAPTS=1` gives free players in-match adaptation. Paid accounts keep per-game rival profiles. `BILT_DEMO=1` acknowledges sample redemptions locally even if partner credentials are present.
 
-## Accounts (Whop)
+## Hosted arcade
+
+Vercel runs `api/index.py` as an ASGI function at `/api`, including `/api/ws`.
+Connect a dedicated Neon Postgres database (`DATABASE_URL`) and set a stable private
+`SESSION_SECRET` in production. The entrypoint enables `KETCHUP_POSTGRES=1` and
+guest progress, and uses `/tmp` only for disposable game data. With either secret
+missing, the function returns 503 instead of accepting accounts it cannot persist.
+Keep OAuth, billing, model and redemption keys server-side. Never enable demo payments
+on a public deployment. Set `APP_ORIGINS` to the allowed frontend origins. Register
+`https://ketchup-navy.vercel.app/api/auth/google/callback` and
+`https://ketchup-navy.vercel.app/api/auth/whop/callback` with the respective providers.
+The two official frontends use the Vercel API; other deployments can set
+`VITE_AGENT_HTTP_URL` to that HTTPS base including `/api`.
+Live matches and watch streams are instance-local and subject to function timeouts.
+
+## Player accounts
+
+`POST /player/register` and `/player/login` take JSON with `username` (3–30 letters,
+digits, underscores or hyphens) and `password` (10–128 characters). They return a
+player session and accept an optional guest bearer for transferring progress into
+a new profile. Player names are case-insensitive and separate from sponsor emails.
+There is no password recovery or automatic merging with an existing account.
 
 Whop provides hosted Rival Pass checkout and optional sign-in. Rival Pass keeps game-specific profiles between matches. Sign-in requires a registered Whop OAuth application.
 

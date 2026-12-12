@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Literal
 
 from PIL import Image
+from . import hosted
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, TypeAdapter, field_validator, model_validator
 
 
@@ -148,6 +149,20 @@ def campaign(row, day, public=False):
     return fields
 
 
+class PostgresCampaigns:
+    """Use the same parameterized queries and transaction boundaries as local SQLite."""
+
+    def __init__(self, connection):
+        self.connection = connection
+
+    def execute(self, sql, args=()):
+        return self.connection.execute(sql.replace("?", "%s"), args)
+
+    def executescript(self, sql):
+        self.connection.execute(sql.replace(" BLOB", " BYTEA").replace("slug TEXT PRIMARY KEY",
+                                "rowid BIGSERIAL, slug TEXT PRIMARY KEY"))
+
+
 class Sponsors:
     def __init__(self, folder: Path):
         folder.mkdir(parents=True, exist_ok=True)
@@ -155,6 +170,8 @@ class Sponsors:
         self.path = folder / ("sponsors-demo.db" if self.demo else "sponsors.db")
         with self.db() as db:
             db.executescript("""
+                CREATE TABLE IF NOT EXISTS players (
+                    handle TEXT PRIMARY KEY, player TEXT UNIQUE, name TEXT, salt BLOB, password BLOB);
                 CREATE TABLE IF NOT EXISTS orgs (
                     email TEXT PRIMARY KEY, company TEXT, salt BLOB, password BLOB);
                 CREATE TABLE IF NOT EXISTS tokens (
@@ -171,6 +188,12 @@ class Sponsors:
 
     @contextmanager
     def db(self):
+        if hosted.enabled:
+            with hosted.pool.connection() as db:
+                # Match SQLite's BEGIN IMMEDIATE for budget checks and checkout transitions.
+                db.execute("SELECT pg_advisory_xact_lock(14922001)")
+                yield PostgresCampaigns(db)
+            return
         db = sqlite3.connect(self.path)
         db.row_factory = sqlite3.Row
         try:
@@ -190,7 +213,7 @@ class Sponsors:
         with self.db() as db:
             if register:
                 company = form.company.strip()
-                if not db.execute("INSERT OR IGNORE INTO orgs VALUES(?,?,?,?)",
+                if not db.execute("INSERT INTO orgs VALUES(?,?,?,?) ON CONFLICT(email) DO NOTHING",
                                   (form.email, company, salt, hashed)).rowcount:
                     raise Problem(409, "Email already registered.")
             elif not org or not secrets.compare_digest(hashed, org["password"]):
@@ -294,8 +317,8 @@ class Sponsors:
                 return {"handled": False}
             if row["payment"]:
                 return {"handled": row["payment"] == payment, "repeat": True}
-            changed = db.execute("UPDATE OR IGNORE campaigns SET payment=? WHERE checkout=?",
-                                 (payment, checkout)).rowcount
+            changed = db.execute("UPDATE campaigns SET payment=? WHERE checkout=? AND NOT EXISTS "
+                                 "(SELECT 1 FROM campaigns WHERE payment=?)", (payment, checkout, payment)).rowcount
             return {"handled": bool(changed), "repeat": False}
 
     def public(self, slug, click=False):
@@ -322,10 +345,10 @@ class Sponsors:
                 return slug
             key = (slug, player, day)
             used = db.execute("SELECT points FROM daily WHERE slug=? AND player=? AND day=?", key).fetchone()
-            amount = min(item["points"], item["dailyCap"] - (used[0] if used else 0), item["budget"] - item["issued"])
+            amount = min(item["points"], item["dailyCap"] - (used["points"] if used else 0), item["budget"] - item["issued"])
             db.execute("UPDATE campaigns SET rounds=rounds+1, issued=issued+? WHERE slug=?", (amount, slug))
             if amount:
-                db.execute("INSERT INTO daily VALUES(?,?,?,?) ON CONFLICT DO UPDATE SET points=points+excluded.points",
+                db.execute("INSERT INTO daily VALUES(?,?,?,?) ON CONFLICT(slug,player,day) DO UPDATE SET points=daily.points+excluded.points",
                            (*key, amount))
                 return amount, item["brand"]
             return None
