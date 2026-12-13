@@ -810,7 +810,7 @@ def create_app(
         from fastapi.responses import Response
         return Response(record["cover"], media_type="image/svg+xml", headers={
             "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
-            "Cache-Control": "public, max-age=300", "X-Content-Type-Options": "nosniff"})
+            "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
 
     @app.delete("/studio/games/{game_id}")
     async def delete_made_game(request: Request, game_id: str):

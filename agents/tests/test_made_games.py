@@ -103,6 +103,7 @@ def test_a_revision_keeps_the_game_id_and_a_shared_game_opens_for_anyone(client)
     assert copy["id"] != made["id"]
     cover = client.get(f"/studio/games/{made['id']}/cover.svg")
     assert cover.headers["content-type"].startswith("image/svg+xml") and "default-src 'none'" in cover.headers["content-security-policy"]
+    assert cover.headers["cache-control"] == "no-cache"   # a deleted game's cover must not linger in a CDN
 
 
 def test_only_the_creator_can_delete_a_game_and_its_cover_goes_with_it(client):
