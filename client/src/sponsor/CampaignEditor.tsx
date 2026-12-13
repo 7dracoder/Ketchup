@@ -1,34 +1,20 @@
 import { useState, type CSSProperties } from 'react';
-import { designGame, type Campaign, type CampaignDraft, type World } from '../account/campaigns';
+import { LINK_GAME, type Campaign, type CampaignDraft } from '../account/campaigns';
 import { GAMES, gameCover } from '../lobby/catalog';
 
-const steps = ['Brand brief', 'Game & copy', 'Dates & rewards'];
-const hooks = {
-  'neon-drift': 'Across the finish line',
-  'sky-stack': 'One floor closer to the skyline',
-  'dash-run': 'Keep the streak alive',
-  tennis: 'Make every rally count',
-  'orb-rush': 'Keep the streak glowing',
-  'signal-duel': 'Read the next move',
-  'tile-tactics': 'Line up your next win',
-};
+const steps = ['Brand brief', 'Your ad', 'Dates & rewards'];
 const day = (offset = 0) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
-
-const concepts = {
-  'sky-stack': { name: 'Skyline', item: 'Floor', placement: 'Your logo wraps the tower. Center a drop for double score.' },
-  'dash-run': { name: 'Sprint', item: 'Token', placement: 'Your colors dress the runner and tokens. Your logo marks each checkpoint.' },
-  'neon-drift': { name: 'Grand Prix', item: 'Boost', placement: 'Your colors wrap the kart and rails. Your logo appears trackside and at the finish.' },
-};
+const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
 function startDraft(company: string, initial?: Campaign): CampaignDraft {
   if (initial) {
-    const { slug, status, plays, rounds, issued, clicks, ...draft } = initial;
-    return draft;
+    const { slug, status, plays, rounds, issued, clicks, sources, ...draft } = initial;
+    return { ...draft, game: 'all' };
   }
   return {
-    brand: company.slice(0, 40), description: '', audience: '', url: '', logo: '',
+    brand: company.slice(0, 40), description: '', audience: '', url: '', logo: '', banner: '',
     color: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
-    game: GAMES[0].id, message: '', callout: '', cta: '',
+    game: 'all', message: '', callout: '', cta: '',
     points: 2, dailyCap: 10, budget: 1000, start: day(), end: day(29),
   };
 }
@@ -45,28 +31,35 @@ function suggestions(d: CampaignDraft, benefit: string) {
   const audience = d.audience.trim() || 'arcade fans';
   return {
     message: shorten(`${brand} — ${detail}`, 90),
-    callout: shorten(`${hooks[d.game]} • ${benefit.trim() || `For ${audience}`}`, 70),
+    callout: shorten(`Play on with ${brand} • ${benefit.trim() || `For ${audience}`}`, 70),
     cta: brand.length <= 19 ? `Discover ${brand}` : 'Explore the brand',
   };
 }
 
-async function encodeLogo(file: File) {
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw new Error('Choose a PNG, JPEG or WebP file.');
+/** Shrink an image in the browser until it fits. The server checks the type, size and pixels again. */
+async function encodeImage(file: File, edges: number[], limit: number, type: 'image/png' | 'image/webp') {
+  if (!IMAGE_TYPES.includes(file.type)) throw new Error('Choose a PNG, JPEG or WebP file.');
   const image = await createImageBitmap(file);
   try {
     const canvas = document.createElement('canvas');
     const context = canvas.getContext('2d')!;
-    for (const edge of [512, 320, 192, 128]) {
+    for (const edge of edges) {
       const scale = Math.min(1, edge / Math.max(image.width, image.height));
       canvas.width = Math.max(1, Math.round(image.width * scale));
       canvas.height = Math.max(1, Math.round(image.height * scale));
+      context.clearRect(0, 0, canvas.width, canvas.height);
       context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      const png = canvas.toDataURL('image/png');
-      if (png.startsWith('data:image/png;base64,') && png.length <= 200000) return png;
+      for (const kind of type === 'image/png' ? ['image/png'] : ['image/webp', 'image/jpeg']) {
+        const data = canvas.toDataURL(kind, .84);
+        // 4/3 for base64, plus the prefix.
+        if (data.startsWith(`data:${kind};base64,`) && data.length <= limit * 4 / 3 + 30) return data;
+      }
     }
-    throw new Error('Try a smaller logo.');
+    throw new Error('Try a smaller image.');
   } finally { image.close(); }
 }
+const encodeLogo = (file: File) => encodeImage(file, [512, 320, 192, 128], 200 * 1024, 'image/png');
+const encodeBanner = (file: File) => encodeImage(file, [1200, 960, 720, 480], 600 * 1024, 'image/webp');
 
 type Props = {
   initial?: Campaign;
@@ -84,24 +77,7 @@ export function CampaignEditor({ initial, company, demo, busy, close, save, prev
   const [encoding, setEncoding] = useState(false);
   const [problem, setProblem] = useState('');
   const [benefit, setBenefit] = useState('');
-  const [request, setRequest] = useState('');
-  const [design, setDesign] = useState<World>();
-  const [designing, setDesigning] = useState(false);
-  const [designError, setDesignError] = useState('');
-  const locked = busy || encoding || designing;
-  async function suggest() {
-    setDesigning(true);
-    setDesignError('');
-    setDesign(undefined);
-    try { setDesign(await designGame(draft, request || benefit)); }
-    catch (error) { setDesignError(error instanceof Error ? error.message : 'Designer unavailable.'); }
-    finally { setDesigning(false); }
-  }
-  const game = GAMES.find(g => g.id === draft.game)!;
-  const concept = concepts[draft.game as keyof typeof concepts];
-  const brief = `${draft.description} ${benefit}`.toLowerCase();
-  const suggested = /rent|home|building|real estate|apartment|housing/.test(brief) ? 'sky-stack'
-    : /speed|car\b|drive|delivery|energy|racing/.test(brief) ? 'neon-drift' : 'dash-run';
+  const locked = busy || encoding;
   const copy = suggestions(draft, benefit);
 
   function update(change: Partial<CampaignDraft>) {
@@ -116,10 +92,10 @@ export function CampaignEditor({ initial, company, demo, busy, close, save, prev
     });
     setProblem('');
   }
-  async function upload(file: File) {
+  async function upload(file: File, field: 'logo' | 'banner') {
     setEncoding(true);
-    try { update({ logo: await encodeLogo(file) }); }
-    catch { setProblem('Could not read that logo. Choose a PNG, JPEG or WebP image.'); }
+    try { update({ [field]: await (field === 'logo' ? encodeLogo : encodeBanner)(file) }); }
+    catch (error) { setProblem(`Could not use that ${field}. ${error instanceof Error ? error.message : ''}`.trim()); }
     finally { setEncoding(false); }
   }
   function go(index: number) {
@@ -155,6 +131,14 @@ export function CampaignEditor({ initial, company, demo, busy, close, save, prev
       <small>1–{max.toLocaleString()} points</small>
     </label>;
   }
+  const picker = (field: 'logo' | 'banner', label: string, hint: string) => <label className="grow">{label}
+    <input type="file" accept={IMAGE_TYPES.join(',')} disabled={locked} aria-label={`Upload ${field}`} onChange={event => {
+      const file = event.target.files?.[0];
+      event.target.value = '';
+      if (file) void upload(file, field);
+    }} />
+    <small>{encoding ? 'Optimizing…' : hint}</small>
+  </label>;
 
   return <main>
     <div className="row between wrap">
@@ -175,7 +159,7 @@ export function CampaignEditor({ initial, company, demo, busy, close, save, prev
     }}>
       <section className="card stack">
         {step === 0 ? <>
-          <div><h2>Introduce your brand</h2><p>We’ll use this brief to suggest in-game copy.</p></div>
+          <div><h2>Introduce your brand</h2><p>Your ad runs in every game on Ketchup, including games players make. Each game visit picks one live ad at random.</p></div>
           <label>Brand name<input required maxLength={40} value={draft.brand} onChange={e => update({ brand: e.target.value })} /></label>
           <label>What does your brand do?
             <textarea required rows={3} maxLength={400} placeholder="Cold brew delivered to your door every Monday."
@@ -197,71 +181,15 @@ export function CampaignEditor({ initial, company, demo, busy, close, save, prev
           <label>Destination URL<input type="url" pattern="https://.+" title="Use an https:// URL" required maxLength={500} placeholder="https://example.com"
             value={draft.url} onChange={e => update({ url: e.target.value })} /></label>
           <div className="row wrap">
-            <label className="grow">Logo · optional
-              <input type="file" accept="image/png,image/jpeg,image/webp" disabled={locked} onChange={event => {
-                const file = event.target.files?.[0];
-                event.target.value = '';
-                if (file) void upload(file);
-              }} />
-              <small>{encoding ? 'Optimizing…' : 'PNG, JPEG or WebP · saved as PNG under 200 KB'}</small>
-            </label>
+            {picker('logo', 'Logo · optional', 'PNG, JPEG or WebP · saved as PNG under 200 KB')}
             <label>Accent<input type="color" value={draft.color} onChange={e => update({ color: e.target.value })} /><small>{draft.color}</small></label>
           </div>
           {draft.logo && <button type="button" className="btn" disabled={locked} onClick={() => update({ logo: '' })}>Remove logo</button>}
+          <div className="row wrap">{picker('banner', 'Banner image · optional', 'A wide picture, PNG, JPEG or WebP · saved under 600 KB · shown between rounds')}</div>
+          {draft.banner && <button type="button" className="btn" disabled={locked} onClick={() => update({ banner: '' })}>Remove banner</button>}
         </> : step === 1 ? <>
-          <div className="world-designer stack">
-            <label>AI game designer
-              <textarea rows={2} maxLength={400} value={request} disabled={designing}
-                placeholder="Make it feel like a luxury skyline at night. Keep the rival easy."
-                onChange={event => setRequest(event.target.value)} />
-            </label>
-            <small>Sends your brief, creative settings and request to Claude. Review before applying.</small>
-            <button className="btn" type="button" disabled={locked} onClick={suggest}>
-              {designing ? 'Designing…' : 'Suggest a game →'}
-            </button>
-            {designError && <p role="alert">{designError}</p>}
-            {design && <div className="stack" role="status">
-              <strong>{design.gameTitle} · {GAMES.find(g => g.id === design.game)?.title}</strong>
-              <small>{design.setting} · {design.difficulty} · {design.item}</small>
-              <p>{design.message}</p><p>{design.callout}</p><b>{design.cta} ↗</b>
-              <button type="button" className="btn btn-primary" onClick={() => {
-                update(design); setDesign(undefined); setRequest('');
-              }}>Apply design</button>
-            </div>}
-          </div>
-          <div><h2>Choose your game</h2><p>{game.blurb}</p></div>
-          <div className="game-picker">
-            {GAMES.map(g => <button type="button" key={g.id} aria-pressed={g.id === draft.game} onClick={() => {
-              if (g.id !== draft.game) update({ game: g.id, gameTitle: '', item: '', setting: 'sunset', difficulty: 'standard' });
-            }}>
-              <img src={gameCover(g.id)} alt="" />{g.title}
-            </button>)}
-          </div>
-          <button type="button" className="btn" onClick={() => update({
-            game: suggested, gameTitle: shorten(`${draft.brand} ${concepts[suggested].name}`, 44),
-            item: /data|search|web/.test(brief) ? 'Data packet' : concepts[suggested].item,
-            setting: /night|tech|data|gaming/.test(brief) ? 'midnight' : /travel|water|ocean/.test(brief) ? 'lagoon' : 'sunset',
-          })}>Use brief suggestion · {GAMES.find(g => g.id === suggested)?.title}</button>
-          {concept && <>
-            <h2>Design the world</h2>
-            <p>{concept.placement}</p>
-            <label>Game title<input maxLength={44} placeholder={`${draft.brand} ${concept.name}`}
-              value={draft.gameTitle ?? ''} onChange={e => update({ gameTitle: e.target.value })} /></label>
-            <label>Scoring item<input maxLength={18} placeholder={concept.item}
-              value={draft.item ?? ''} onChange={e => update({ item: e.target.value })} /></label>
-            <div className="row wrap">
-              <label className="grow">Environment<select className="btn" value={draft.setting ?? 'sunset'}
-                onChange={e => update({ setting: e.target.value as CampaignDraft['setting'] })}>
-                <option value="sunset">Sunset</option><option value="midnight">Midnight</option><option value="lagoon">Lagoon</option>
-              </select></label>
-              <label className="grow">Rival difficulty<select className="btn" value={draft.difficulty ?? 'standard'}
-                onChange={e => update({ difficulty: e.target.value as CampaignDraft['difficulty'] })}>
-                <option value="relaxed">Relaxed</option><option value="standard">Standard</option><option value="expert">Expert</option>
-              </select></label>
-            </div>
-          </>}
           <div className="row between wrap">
-            <h2>Make it yours</h2>
+            <h2>Write your ad</h2>
             <button type="button" className="btn btn-sm" onClick={() => update(copy)}>Use suggested copy</button>
           </div>
           <label>In-game message<textarea rows={2} required maxLength={90} value={draft.message} onChange={e => update({ message: e.target.value })} /></label>
@@ -274,7 +202,7 @@ export function CampaignEditor({ initial, company, demo, busy, close, save, prev
           <label>Brand lines<textarea rows={4} placeholder={'Earn points on rent\nNo annual fee'}
             value={(draft.brand_lines ?? []).join('\n')}
             onChange={e => update({ brand_lines: e.target.value.split('\n').slice(0, 12).map(line => line.slice(0, 80)) })} />
-            <small>One line per row, up to 12, about what you do. They rotate as comments inside the game.</small>
+            <small>One line per row, up to 12, about what you do. They rotate as comments inside every game.</small>
           </label>
           <label>Call to action<input required maxLength={28} value={draft.cta} onChange={e => update({ cta: e.target.value })} /></label>
         </> : <>
@@ -288,7 +216,7 @@ export function CampaignEditor({ initial, company, demo, busy, close, save, prev
           {reward('points', 'Points per completed round', 10)}
           {reward('dailyCap', 'Daily cap per player', 100)}
           {reward('budget', 'Total points budget', 100000)}
-          <p>{demo ? 'Demo mode · No money will be charged.' : 'Payment takes place at hosted checkout.'} You’ll review the campaign before payment.</p>
+          <p>A bigger budget left means your ad comes up more often. {demo ? 'Demo mode · No money will be charged.' : 'Payment takes place at hosted checkout.'} You’ll review the campaign before payment.</p>
         </>}
         {problem && <p role="alert">{problem}</p>}
         <div className="row wrap controls">
@@ -301,10 +229,10 @@ export function CampaignEditor({ initial, company, demo, busy, close, save, prev
         </div>
       </section>
       <aside className="stack">
-        <div className="row between"><span className="eyebrow">Live preview</span><b>{draft.gameTitle || game.title}</b></div>
+        <div className="row between"><span className="eyebrow">Live preview</span><b>Every game · {GAMES.length}+ games</b></div>
         <div className="mock" style={{ '--brand': draft.color } as CSSProperties}>
           <div className="scene">
-            <img src={gameCover(draft.game)} alt="" />
+            <img src={draft.banner || gameCover(LINK_GAME)} alt="" />
             <span className="chip">Up to {draft.points} pts / round</span>
             <strong>{step === 0 ? copy.callout : draft.callout}</strong>
           </div>
@@ -319,7 +247,7 @@ export function CampaignEditor({ initial, company, demo, busy, close, save, prev
           </div>
         </div>
         {step > 0 && <button className="btn btn-lg" value="preview" disabled={locked}>Play preview ↗</button>}
-        <p>Illustrative placement. {step === 0 ? 'Play a preview after choosing your game.' : 'Open the game in a new tab to try it.'}</p>
+        <p>Illustrative placement. The preview opens one game; the live ad runs in all of them.</p>
       </aside>
     </form>
   </main>;

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  authenticate, campaignAction, unlockCampaign, campaignUrl, dashboard, embedUrl, logoutSponsor, previewCampaign,
+  authenticate, campaignAction, unlockCampaign, campaignUrl, dashboard, embedUrl, LINK_GAME, logoutSponsor, previewCampaign,
   publishOptions, saveCampaign, sponsorSession, type Campaign, type CampaignDraft, type Publishing,
 } from '../account/campaigns';
 import { portalBuild } from './portalZip';
@@ -65,7 +65,7 @@ function Publish({ campaign, close }: { campaign: Campaign; close: () => void })
   const [problem, setProblem] = useState('');
   useEffect(() => { dialog.current?.showModal(); }, []);
   useEffect(() => { publishOptions().then(setOptions, (error: Error) => setProblem(error.message)); }, []);
-  const title = campaign.gameTitle || GAMES.find(g => g.id === campaign.game)?.title || 'Ketchup';
+  const title = GAMES.find(g => g.id === LINK_GAME)?.title ?? 'Ketchup';
   const text = `Play ${title} on Ketchup, sponsored by ${campaign.brand}`;
   const embed = embedUrl(campaign);
   const sources = Object.entries(campaign.sources ?? {}).sort((a, b) => b[1] - a[1]);
@@ -95,7 +95,7 @@ function Publish({ campaign, close }: { campaign: Campaign; close: () => void })
         {portal.id === 'itch' && options.itch.connected && <p className="muted">Upload with <code>butler push ketchup-{campaign.slug}-itch.zip {options.itch.user}/&lt;game&gt;:html5</code></p>}
         <div className="row wrap">
           <button type="button" className="btn btn-primary" onClick={async () => {
-            const blob = await portalBuild({ title, brand: campaign.brand, src: embedUrl(campaign, portal.id), cover: new URL(gameCover(campaign.game), location.origin).href, steps: portal.steps, portal: portal.name });
+            const blob = await portalBuild({ title, brand: campaign.brand, src: embedUrl(campaign, portal.id), cover: new URL(gameCover(LINK_GAME), location.origin).href, steps: portal.steps, portal: portal.name });
             const link = document.createElement('a');
             link.href = URL.createObjectURL(blob);
             link.download = `ketchup-${campaign.slug}-${portal.id}.zip`;
@@ -169,7 +169,7 @@ function Checkout({ campaign, desk, busy, cancel, confirm, redeem }: {
     onCancel={event => { event.preventDefault(); if (!busy) cancel(); }}>
     <div className="stack">
       <span className="eyebrow">{desk.demo ? 'Demo checkout' : 'Hosted checkout'}</span>
-      <h2 id="payment-title">{campaign.brand} · {campaign.gameTitle || GAMES.find(g => g.id === campaign.game)?.title}</h2>
+      <h2 id="payment-title">{campaign.brand} · every game</h2>
       <p>{campaign.start} — {campaign.end} UTC<br />{campaign.budget.toLocaleString()} points · up to {campaign.points} per round · {campaign.dailyCap} per player daily</p>
       <strong>One-time price · {desk.price.toLocaleString('en-US', { style: 'currency', currency: 'USD' })} USD</strong>
       <p>{desk.demo ? 'Confirm a simulated payment to activate this campaign on its start date. No money will be charged.'
@@ -280,8 +280,8 @@ export function SponsorPage() {
           </div>
           {desk.campaigns.map(c => <article key={c.slug} className="card stack">
             <div className="row wrap">
-              <img className="thumb" src={gameCover(c.game)} alt="" />
-              <div className="grow"><h2>{c.brand}</h2><p>{c.gameTitle || GAMES.find(g => g.id === c.game)?.title} · {c.start} — {c.end} UTC</p></div>
+              {c.banner ? <img className="thumb" src={c.banner} alt="" /> : c.logo ? <img className="thumb" src={c.logo} alt="" /> : <img className="thumb" src={gameCover(LINK_GAME)} alt="" />}
+              <div className="grow"><h2>{c.brand}</h2><p>Runs in every game · {c.start} — {c.end} UTC</p></div>
               <span className={`chip ${c.status}`}><i className="dot" />{c.status}</span>
             </div>
             <div className="row wrap numbers">

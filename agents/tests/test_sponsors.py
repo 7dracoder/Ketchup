@@ -18,7 +18,7 @@ from server.contract import check_message, check_setup
 ACCOUNT = {"email": "team@example.org", "company": "Demo", "password": "test-password"}
 DRAFT = dict(brand="Acme", description="An example", audience="All ages", message="Hello!",
              callout="Try it", cta="Learn more", url="https://example.org", logo="", color="#1122ff",
-             game="signal-duel", points=4, dailyCap=6, budget=9, start="2026-01-01", end="2026-12-31")
+             points=4, dailyCap=6, budget=9, start="2026-01-01", end="2026-12-31")
 PATH = "/sponsor/campaigns"
 
 
@@ -256,7 +256,6 @@ def test_game_socket_awards(local, monkeypatch):
             item = c.get(PATH, headers=h).json()["campaigns"][0]
             return item["plays"], item["rounds"], item["issued"], item["status"]
 
-        assert play("wrong", "orb-rush") == []
         assert play("preview", extra="&preview=1") == []
         assert stats() == (0, 0, 0, "live")
         assert play("first", rounds=(1, 1, 2, 3)) == [(1, 4), (2, 2)]
@@ -280,3 +279,71 @@ def test_brand_lines_are_kept_public_and_bounded(local):
     assert client.post(PATH, headers=owner, json=DRAFT).json()["brand_lines"] == []
     for bad in (["x" * 81], [""], ["line"] * 13, "not a list"):
         assert client.post(PATH, headers=owner, json={**DRAFT, "brand_lines": bad}).status_code == 422
+
+
+def test_pulse_tiles_campaign_records_a_round_once(local):
+    with local() as client:
+        sponsor = auth(client)
+        response = client.post(PATH, headers=sponsor, json=DRAFT)
+        assert response.is_success, response.text
+        slug = response.json()["slug"]
+        assert client.post(f"{PATH}/{slug}/checkout", headers=sponsor).json() == {"demo": True}
+        assert client.get(f"/campaigns/{slug}").json()["game"] == "all"
+
+        player = {"Authorization": "Bearer " + client.post("/auth/guest").json()["token"]}
+        result = {"match_id": "pulse-test", "round": 1, "game": "pulse-tiles", "winner": "player", "campaign": slug}
+        assert client.post("/rounds", headers=player, json=result).json() == {"ok": True, "counted": True, "bonus": 4}
+        assert client.post("/rounds", headers=player, json=result).json() == {"ok": True, "counted": False, "bonus": 0}
+
+
+def test_one_campaign_runs_in_every_game_including_made_games(local):
+    with local() as client:
+        sponsor = auth(client)
+        slug = client.post(PATH, headers=sponsor, json=DRAFT).json()["slug"]
+        client.post(f"{PATH}/{slug}/checkout", headers=sponsor).raise_for_status()
+        listed = client.get("/campaigns").json()["campaigns"]
+        assert [c["slug"] for c in listed] == [slug] and listed[0]["weight"] == DRAFT["budget"]
+        player = {"Authorization": "Bearer " + client.post("/auth/guest").json()["token"]}
+        bonuses = []
+        for number, game in enumerate(("orb-rush", "tennis", "made-abcdef1234"), 1):
+            result = {"match_id": f"m{number}", "round": 1, "game": game, "winner": "player", "campaign": slug}
+            bonuses.append(client.post("/rounds", headers=player, json=result).json()["bonus"])
+        assert bonuses == [4, 2, 0]   # 4 + 2 reaches the daily cap of 6
+        mine = client.get(PATH, headers=sponsor).json()["campaigns"][0]
+        assert (mine["plays"], mine["rounds"]) == (3, 3)
+
+
+def _image(kind, size=(64, 32)):
+    buffer = io.BytesIO()
+    Image.new("RGB", size, "#ff634c").save(buffer, format=kind)
+    return base64.b64encode(buffer.getvalue()).decode()
+
+
+def test_logo_and_banner_uploads_are_checked(local):
+    with local() as client:
+        sponsor = auth(client)
+        good = {**DRAFT, "logo": "data:image/webp;base64," + _image("WEBP"),
+                "banner": "data:image/jpeg;base64," + _image("JPEG", (600, 150))}
+        saved = client.post(PATH, headers=sponsor, json=good)
+        assert saved.is_success, saved.text
+        assert saved.json()["banner"] == good["banner"]
+        for bad in ({"banner": "data:image/png;base64," + _image("JPEG")},          # bytes are not the named type
+                    {"banner": "data:image/svg+xml;base64," + base64.b64encode(b"<svg/>").decode()},
+                    {"logo": "data:image/png;base64," + base64.b64encode(b"x" * 300_000).decode()}):
+            assert client.post(PATH, headers=sponsor, json={**DRAFT, **bad}).status_code == 422
+
+
+def test_old_single_game_campaigns_are_backed_up_and_opened_to_every_game(tmp_path, monkeypatch):
+    monkeypatch.setenv("SPONSOR_DEMO", "1")
+    # A database from before the change: the campaigns table only, holding a one-game campaign.
+    with sqlite3.connect(tmp_path / "sponsors-demo.db") as db:
+        db.execute("CREATE TABLE campaigns (slug TEXT PRIMARY KEY, owner TEXT, draft TEXT, approved INTEGER DEFAULT 0, "
+                   "checkout TEXT UNIQUE, payment TEXT UNIQUE, paused INTEGER DEFAULT 0, plays INTEGER DEFAULT 0, "
+                   "rounds INTEGER DEFAULT 0, issued INTEGER DEFAULT 0, clicks INTEGER DEFAULT 0)")
+        db.execute("INSERT INTO campaigns(slug,owner,draft) VALUES(?,?,?)",
+                   ("old-1", "team@example.org", json.dumps({**DRAFT, "game": "tennis"})))
+    sponsors.Sponsors(tmp_path)
+    sponsors.Sponsors(tmp_path)  # a second start keeps the first backup
+    with sqlite3.connect(tmp_path / "sponsors-demo.db") as db:
+        assert json.loads(db.execute("SELECT draft FROM campaigns").fetchone()[0])["game"] == "all"
+        assert json.loads(db.execute("SELECT draft FROM campaigns_backup_one_game").fetchone()[0])["game"] == "tennis"

@@ -93,8 +93,9 @@ function hud(heat: Heat) {
 export function ThreeMatch({ game, custom }: { game: ThreeGame; custom?: CustomGame }) {
   const details = definitions[game];
   const campaign = useCampaign();
-  const title = custom?.title || campaign?.gameTitle || details.title;
-  const item = campaign?.item || details.moment;
+  // Sponsors run in every game, so their copy never renames the game or its items.
+  const title = custom?.title || details.title;
+  const item = details.moment;
   const total = custom?.rounds ?? details.setup.plan.rounds;
   const race = game === 'neon-drift';
   const options = details.decision === 'pace' ? Object.keys(driftSetup.npcs.rival.decisions.pace.options) : Object.keys(orbSetup.npcs.rival.decisions.route.options);

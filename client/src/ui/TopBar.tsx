@@ -2,7 +2,7 @@
 import React from 'react';
 import { PlayerNav } from './PlayerNav';
 
-export type Section = 'home' | 'sky-stack' | 'dash-run' | 'tennis' | 'signal-duel' | 'tile-tactics' | 'neon-drift' | 'orb-rush' | 'profile' | 'create';
+export type Section = 'home' | 'pulse-tiles' | 'sky-stack' | 'dash-run' | 'tennis' | 'signal-duel' | 'tile-tactics' | 'neon-drift' | 'orb-rush' | 'profile' | 'create';
 
 export function BrandMark({ size = 22 }: { size?: number }): React.ReactElement {
   return <img className="ketchup-mark" src="/ketchup.svg" width={size} height={size} alt="" />;

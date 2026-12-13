@@ -1,7 +1,11 @@
+import { CustomCover } from '../ui/CustomCover';
 import { useState } from 'react';
 import { PlayerNav } from '../ui/PlayerNav';
 import { BrandMark } from '../ui/TopBar';
 import { customGameLink, savedGames, type CustomGame } from '../engine/CustomGame';
+import { madeGameLink, THEMES, type MadeGame } from '../engine/MadeGame';
+import { madeCover } from '../account/api';
+import { confirmDelete, removeMadeGame, useMyGames } from '../made/library';
 import { CATEGORIES, GAMES, gameCover, type Category, type Game } from './catalog';
 
 type IconName = 'grid' | 'cube' | 'flag' | 'ball' | 'bolt' | 'signal' | 'tiles' | 'search' | 'play';
@@ -27,7 +31,7 @@ function GameTile({ game, custom }: { game: Game; custom?: CustomGame }) {
   const href = custom ? customGameLink(custom) : game.href;
   return (
     <a className="cover-tile" href={href} aria-label={`Play ${title}`} style={{ '--tile-accent': `var(--cover-${game.id})` } as React.CSSProperties}>
-      <img src={gameCover(game.id)} width="764" height="338" alt="" draggable={false} />
+      {custom ? <CustomCover game={custom} width={764} height={338} draggable={false} /> : <img src={gameCover(game.id)} width="764" height="338" alt="" draggable={false} />}
       <span className="tile-info">
         <span><span className="tile-title">{title}</span><span className="tile-category">{custom && 'Custom · '}{game.category} · {game.dimension}</span></span>
         <span className="tile-play"><Icon name="play" /></span>
@@ -36,10 +40,43 @@ function GameTile({ game, custom }: { game: Game; custom?: CustomGame }) {
   );
 }
 
+const madeCategory = (game: MadeGame): Category => game.spec.mode === 'runner' ? 'Racing' : 'Action';
+
+/** A game the player made: its own cover, and a menu with Delete. */
+function MadeTile({ game, onDelete }: { game: MadeGame; onDelete: (game: MadeGame) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="made-tile">
+      <a className="cover-tile" href={madeGameLink(game.id)} aria-label={`Play ${game.spec.title}`}
+        style={{ '--tile-accent': THEMES[game.spec.theme]?.colors[0] } as React.CSSProperties}>
+        <img src={madeCover(game)} width="764" height="338" alt="" draggable={false} />
+        <span className="tile-info">
+          <span><span className="tile-title">{game.spec.title}</span><span className="tile-category">Made by you · {madeCategory(game)} · 2D</span></span>
+          <span className="tile-play"><Icon name="play" /></span>
+        </span>
+      </a>
+      <button type="button" className="made-tile-menu" aria-label={`Options for ${game.spec.title}`} aria-expanded={open} onClick={() => setOpen(!open)}>⋯</button>
+      {open && <div className="made-tile-actions" role="menu">
+        <button type="button" role="menuitem" onClick={() => { setOpen(false); onDelete(game); }}>Delete</button>
+      </div>}
+    </div>
+  );
+}
+
 export function GameLibrary() {
   const [category, setCategory] = useState<Category>('All games');
   const [search, setSearch] = useState('');
   const [creations] = useState(savedGames);
+  const made = useMyGames();
+  const [notice, setNotice] = useState('');
+  async function deleteMade(game: MadeGame) {
+    if (!confirmDelete(game.spec.title)) return;
+    const problem = await removeMadeGame(game);
+    if (problem) { setNotice(problem); return; }
+    made.setGames(list => list.filter(item => item.id !== game.id));
+    void made.refresh();
+    setNotice(`${game.spec.title} was deleted.`);
+  }
   const [spotlight, setSpotlight] = useState<Game>(GAMES[0]);
   const query = search.trim().toLowerCase();
   const filtered = GAMES.filter((game) => (
@@ -51,7 +88,9 @@ export function GameLibrary() {
     if (!game || (category !== 'All games' && game.category !== category && game.dimension !== category)) return [];
     return `${custom.title} ${game.category} ${game.dimension}`.toLowerCase().includes(query) ? [{ game, custom }] : [];
   });
-  const gameCount = filtered.length + filteredCreations.length;
+  const filteredMade = made.games.filter(game => (category === 'All games' || madeCategory(game) === category)
+    && `${game.spec.title} ${madeCategory(game)}`.toLowerCase().includes(query));
+  const gameCount = filtered.length + filteredCreations.length + filteredMade.length;
   const showFeatured = category === 'All games' && !query;
   const choose = (next: Category) => {
     setCategory(next);
@@ -100,12 +139,14 @@ export function GameLibrary() {
         ) : null}
         <section className="catalog-section" aria-labelledby="catalog-title">
           <div className="library-heading"><h2 id="catalog-title">{query ? 'Search results' : category}</h2><span>{gameCount} {gameCount === 1 ? 'game' : 'games'}</span></div>
+          {notice && <p className="muted" role="status">{notice}</p>}
           <div className="category-filters" aria-label="Filter games">
             {CATEGORIES.map((name) => <button type="button" key={name} aria-pressed={category === name} onClick={() => setCategory(name)}>{name}</button>)}
           </div>
           {gameCount ? <div className="catalog-grid">
             {filtered.map((game) => <GameTile key={game.id} game={game} />)}
             {filteredCreations.map(({ game, custom }) => <GameTile key={custom.title} game={game} custom={custom} />)}
+            {filteredMade.map(game => <MadeTile key={game.id} game={game} onDelete={deleteMade} />)}
           </div>
             : <p className="empty-library">No games found. Try another name or genre.</p>}
         </section>

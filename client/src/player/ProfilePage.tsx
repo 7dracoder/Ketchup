@@ -4,6 +4,10 @@ import { agentHttpBase, ensureGuest, justUpgraded, redeemCode, signOut, startUpg
 import { PlayerLogin } from '../ui/PlayerLogin';
 import { TopBar } from '../ui/TopBar';
 import { GAMES } from '../lobby/catalog';
+import { madeCover } from '../account/api';
+import { customGameLink, deleteCustomGame, savedGames } from '../engine/CustomGame';
+import { madeGameLink, type MadeGame } from '../engine/MadeGame';
+import { confirmDelete, removeMadeGame, useMyGames } from '../made/library';
 
 function CircuitCard({ circuit }: { circuit: NonNullable<Progress['circuit']> }) {
   return (
@@ -275,6 +279,54 @@ function ActivityCard({ progress }: { progress: Progress }): React.ReactElement 
   );
 }
 
+/** The games this player made in Game Studio, each with Play and Delete. Remixes saved only in this browser show too. */
+function MyGames({ onDone }: { onDone: (message: string) => void }) {
+  const { games, loading, offline, refresh, setGames } = useMyGames();
+  const [legacy, setLegacy] = useState(savedGames);
+  const [busy, setBusy] = useState('');
+  async function remove(game: MadeGame) {
+    if (!confirmDelete(game.spec.title)) return;
+    setBusy(game.id);
+    const problem = await removeMadeGame(game);
+    setBusy('');
+    if (problem) { onDone(problem); return; }
+    setGames(list => list.filter(item => item.id !== game.id));
+    void refresh();
+    onDone(`${game.spec.title} was deleted.`);
+  }
+  return (
+    <section id="games" className="player-section" aria-labelledby="player-games">
+      <h2 id="player-games">Your games</h2>
+      {loading && !games.length ? <p className="muted" role="status">Loading your games…</p> : null}
+      {offline ? <p className="muted">Can’t reach the game server. Showing games saved in this browser.</p> : null}
+      {!loading && !games.length && !legacy.length ? <p className="muted">Games you make in <a href="/create">Game Studio</a> show up here.</p> : null}
+      <div className="grid grid-3 player-games">
+        {games.map(game => <article key={game.id} className="card stack" data-game={game.id}>
+          <img src={madeCover(game)} alt="" className="player-game-cover" />
+          <strong>{game.spec.title}</strong>
+          <small className="muted">{game.spec.rounds} {game.spec.rounds === 1 ? 'round' : 'rounds'} · {game.created ? new Date(game.created * 1000).toLocaleDateString() : ''}</small>
+          <div className="row">
+            <a className="btn btn-sm btn-primary" href={madeGameLink(game.id)}>Play</a>
+            <button type="button" className="btn btn-sm" disabled={busy === game.id} aria-label={`Delete ${game.spec.title}`}
+              onClick={() => void remove(game)}>{busy === game.id ? 'Deleting…' : 'Delete'}</button>
+          </div>
+        </article>)}
+        {legacy.map(game => <article key={game.title} className="card stack">
+          <strong>{game.title}</strong>
+          <small className="muted">Remix · saved in this browser</small>
+          <div className="row">
+            <a className="btn btn-sm btn-primary" href={customGameLink(game)}>Play</a>
+            <button type="button" className="btn btn-sm" aria-label={`Delete ${game.title}`} onClick={() => {
+              if (!confirmDelete(game.title)) return;
+              if (deleteCustomGame(game)) { setLegacy(savedGames()); onDone(`${game.title} was deleted.`); }
+            }}>Delete</button>
+          </div>
+        </article>)}
+      </div>
+    </section>
+  );
+}
+
 export function ProfilePage(): React.ReactElement {
   const [data, setData] = useState<ProfileData | null | undefined>(undefined);
   const [toast, setToast] = useState<string | null>(null);
@@ -346,6 +398,8 @@ export function ProfilePage(): React.ReactElement {
             <button type="button" className="btn btn-sm" onClick={() => void load()}>Reconnect</button>
           </section>
         ) : null}
+
+        {online ? <MyGames onDone={setToast} /> : null}
 
         <section id="progress" className="player-section" aria-labelledby="player-progress">
           <h2 id="player-progress">Progress</h2>

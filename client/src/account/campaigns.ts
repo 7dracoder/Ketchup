@@ -9,14 +9,21 @@ export interface CampaignDraft {
   brand: string; description: string; audience: string; message: string; callout: string; tagline?: string;
   /** Short lines about what the brand does, rotated as in-game comments. */
   brand_lines?: string[];
-  logo: string; color: string; cta: string; url: string; game: Game['id'];
+  logo: string; color: string; cta: string; url: string;
+  /** An optional wide banner image (data URL), shown between rounds. */
+  banner?: string;
+  /** Campaigns run in every game. Older drafts named one game; it no longer limits where they run. */
+  game?: Game['id'] | 'all';
   points: number; dailyCap: number; budget: number; start: string; end: string;
 }
 export interface Campaign extends CampaignDraft {
   slug: string; status: 'draft' | 'scheduled' | 'live' | 'paused' | 'ended';
   plays: number; rounds: number; issued: number; clicks: number; sources?: Record<string, number>;
 }
-export type Placement = Omit<Campaign, 'plays' | 'rounds' | 'issued' | 'clicks' | 'audience' | 'budget' | 'start' | 'end'>;
+export type Placement = Omit<Campaign, 'plays' | 'rounds' | 'issued' | 'clicks' | 'audience' | 'budget' | 'start' | 'end'> & {
+  /** Points the campaign has left; each game visit picks among live campaigns in proportion to it. */
+  weight?: number;
+};
 type Sponsor = { company: string; token: string };
 const key = 'ketchup.sponsor';
 const previewKey = 'ketchup.preview';
@@ -65,12 +72,14 @@ export function trackClick(slug: string) {
   void marketplace(`/campaigns/${encodeURIComponent(slug)}/click`, 'POST').catch(() => {});
 }
 
+/** Share and preview links open one arcade game; the campaign then also runs in every other game. */
+export const LINK_GAME: Game['id'] = 'dash-run';
 const pathFor = (game: Game['id']) => GAMES.find(g => g.id === game)!.href;
 export const campaignUrl = (c: Placement, source = 'direct') =>
-  `${location.origin}${pathFor(c.game)}?campaign=${encodeURIComponent(c.slug)}&src=${source}`;
+  `${location.origin}${pathFor(LINK_GAME)}?campaign=${encodeURIComponent(c.slug)}&src=${source}`;
 /** The game alone, for an iframe on another site. */
 export const embedUrl = (c: Placement, source = 'embed') =>
-  `${location.origin}/embed/${c.game}?c=${encodeURIComponent(c.slug)}&src=${source}`;
+  `${location.origin}/embed/${LINK_GAME}?c=${encodeURIComponent(c.slug)}&src=${source}`;
 export type Publishing = {
   shares: string[]; itch: { connected: boolean; user: string | null };
   portals: { id: string; name: string; submit: string; steps: string[] }[];
@@ -83,7 +92,7 @@ export function previewCampaign(draft: CampaignDraft) {
   tab.opener = null;
   tab.sessionStorage.removeItem(key);
   tab.sessionStorage.setItem(previewKey, JSON.stringify({ ...draft, slug: '', status: 'draft' }));
-  tab.location.replace(`${pathFor(draft.game)}?preview=1`);
+  tab.location.replace(`${pathFor(LINK_GAME)}?preview=1`);
 }
 
 let current: Placement | null = null;
@@ -93,25 +102,32 @@ export const isPreview = () => current?.status === 'draft';
 /** The campaign on screen. Re-renders when one arrives after the game has started. */
 export const useCampaign = () => useSyncExternalStore((on) => { listeners.add(on); return () => listeners.delete(on); }, activeCampaign);
 
-function show(placement: Placement, game: Game['id']) {
+function show(placement: Placement, title: string) {
   current = placement;
   setCampaignSlug(placement.status === 'live' ? placement.slug : null);
-  document.title = `${placement.brand} · ${GAMES.find(g => g.id === game)!.title} | Ketchup`;
+  document.title = `${placement.brand} · ${title} | Ketchup`;
   listeners.forEach((on) => on());
 }
 
-/** A plain game link plays with whichever live campaign sponsors that game. Never delays the game. */
-function findSponsor(game: Game['id']) {
+/** One live campaign, picked at random in proportion to the points each has left. */
+export function pickCampaign(campaigns: Placement[], random = Math.random): Placement | undefined {
+  const live = campaigns.filter(c => c.status === 'live' && c.url.startsWith('https://'));
+  const weights = live.map(c => Math.max(1, c.weight ?? 1));
+  let roll = random() * weights.reduce((sum, w) => sum + w, 0);
+  return live.find((_, index) => (roll -= weights[index]) < 0) ?? live[live.length - 1];
+}
+
+/** Every game, made games included, plays with one of the live campaigns. Never delays the game. */
+function findSponsor(title: string) {
   void liveCampaigns().then(({ campaigns }) => {
-    // Several sponsors can back one game: each visit picks one, so the brands take turns.
-    const live = campaigns.filter(c => c.game === game && c.status === 'live' && c.url.startsWith('https://'));
-    const placement = live[Math.floor(Math.random() * live.length)];
-    if (placement && !current) show(placement, game);
+    const placement = pickCampaign(campaigns);
+    if (placement && !current) show(placement, title);
   }).catch(() => { /* no ads this time */ });
 }
 
 // Resolve the creative before mounting the scene. Ordinary games never wait for this API.
-export async function launchGame(game: Game['id'], mount: () => void) {
+/** `game` is an arcade id or a made game's id; `title` names it in the tab. */
+export async function launchGame(game: string, mount: () => void, title = GAMES.find(g => g.id === game)?.title ?? 'Ketchup') {
   const params = new URLSearchParams(location.search);
   const preview = params.has('preview');
   const embedded = location.pathname.startsWith('/embed/');
@@ -122,15 +138,15 @@ export async function launchGame(game: Game['id'], mount: () => void) {
     const root = document.getElementById('root')!;
     root.textContent = 'Loading campaign…';
     try {
-      if (params.has('custom') || (preview && slug !== null)) throw new Error();
+      if (preview && slug !== null) throw new Error();
       const [placement] = await Promise.all([
         preview ? JSON.parse(sessionStorage.getItem(previewKey) || 'null') as Placement
           : marketplace<Placement>(`/campaigns/${encodeURIComponent(slug!)}`),
         !preview && getSessionToken() ? fetchAccount(false, AbortSignal.timeout(2000)) : null,
       ]);
-      if (placement.game !== game || placement.status !== (preview ? 'draft' : 'live')
+      if (placement.status !== (preview ? 'draft' : 'live')
         || !placement.url.startsWith('https://') || (!preview && placement.slug !== slug)) throw new Error();
-      show(placement, game);
+      show(placement, title);
     } catch {
       const back = document.createElement('a');
       back.href = preview ? '/sponsor' : '/';
@@ -142,5 +158,5 @@ export async function launchGame(game: Game['id'], mount: () => void) {
     }
   }
   mount();
-  if (!preview && slug === null && !params.has('custom')) findSponsor(game);
+  if (!preview && slug === null) findSponsor(title);
 }

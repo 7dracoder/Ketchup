@@ -21,6 +21,11 @@ from pydantic import (BaseModel, ConfigDict, Field, HttpUrl, StringConstraints, 
                       field_validator, model_validator)
 
 
+LOGO_BYTES = 200 * 1024
+BANNER_BYTES = 600 * 1024
+DRAFT_MAX_BODY = 1_200_000
+
+
 class Problem(Exception):
     def __init__(self, status: int, message: str):
         self.status, self.message = status, message
@@ -74,9 +79,13 @@ class Draft(BaseModel):
         default_factory=list, max_length=12)
     cta: str = Field(max_length=28)
     url: str = Field(max_length=500)
-    logo: str = Field(default="", min_length=0, max_length=273090)
+    logo: str = Field(default="", min_length=0, max_length=LOGO_BYTES * 4 // 3 + 40)
+    # An optional wide banner, shown between rounds in every game.
+    banner: str = Field(default="", min_length=0, max_length=BANNER_BYTES * 4 // 3 + 40)
     color: str = Field(pattern=r"^#[a-fA-F0-9]{6}$")
-    game: Literal["sky-stack", "dash-run", "tennis", "neon-drift", "orb-rush", "signal-duel", "tile-tactics"]
+    # Campaigns run in every game, made games included. Older drafts named one game; it is kept only as a record.
+    game: Literal["all", "sky-stack", "dash-run", "tennis", "neon-drift", "orb-rush", "signal-duel", "tile-tactics",
+                  "pulse-tiles"] = "all"
     gameTitle: str = Field(default="", min_length=0, max_length=44)
     item: str = Field(default="", min_length=0, max_length=18)
     setting: Literal["sunset", "midnight", "lagoon"] = "sunset"
@@ -104,25 +113,42 @@ class Draft(BaseModel):
 
     @field_validator("logo")
     @classmethod
-    def png(cls, value):
-        if not value:
-            return ""
-        prefix = "data:image/png;base64,"
-        if not value.startswith(prefix):
-            raise ValueError("Use a PNG logo")
-        raw = base64.b64decode(value[len(prefix):], validate=True)
-        if len(raw) > 200 * 1024:
-            raise ValueError("Logo exceeds 200 KB")
-        try:
-            with Image.open(io.BytesIO(raw), formats=["PNG"]) as image:
-                if image.width * image.height > 4_000_000 or image.is_animated:
-                    raise ValueError("Use a static logo up to four megapixels")
-                image.verify()
-            with Image.open(io.BytesIO(raw), formats=["PNG"]) as image:
-                image.load()
-        except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
-            raise ValueError("Invalid PNG") from exc
-        return value
+    def logo_image(cls, value):
+        return image_upload(value, LOGO_BYTES, "Logo")
+
+    @field_validator("banner")
+    @classmethod
+    def banner_image(cls, value):
+        return image_upload(value, BANNER_BYTES, "Banner")
+
+
+IMAGE_FORMATS = {"image/png": "PNG", "image/jpeg": "JPEG", "image/webp": "WEBP"}
+
+
+def image_upload(value: str, limit: int, label: str) -> str:
+    """A PNG, JPEG or WebP data URL whose bytes really are that type, static, under `limit` bytes and 4 megapixels."""
+    if not value:
+        return ""
+    kind, _, data = value.partition(";base64,")
+    kind = kind.removeprefix("data:")
+    if not value.startswith("data:") or kind not in IMAGE_FORMATS or not data:
+        raise ValueError(f"Use a PNG, JPEG or WebP {label.lower()}")
+    try:
+        raw = base64.b64decode(data, validate=True)
+    except ValueError as exc:
+        raise ValueError(f"{label} data must be base64") from exc
+    if len(raw) > limit:
+        raise ValueError(f"{label} exceeds {limit // 1024} KB")
+    try:
+        with Image.open(io.BytesIO(raw), formats=[IMAGE_FORMATS[kind]]) as image:
+            if image.width * image.height > 4_000_000 or getattr(image, "is_animated", False):
+                raise ValueError(f"Use a static {label.lower()} up to four megapixels")
+            image.verify()
+        with Image.open(io.BytesIO(raw), formats=[IMAGE_FORMATS[kind]]) as image:
+            image.load()
+    except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise ValueError(f"Invalid {label.lower()} image") from exc
+    return value
 
 
 def today():
@@ -147,6 +173,8 @@ def campaign(row, day, public=False):
         status = "live"
     fields.update(slug=row["slug"], status=status)
     if public:
+        # Each game visit picks among live campaigns weighted by the points they have left.
+        fields["weight"] = max(0, fields["budget"] - row["issued"])
         for key in ("audience", "budget", "start", "end"):
             del fields[key]
     else:
@@ -191,6 +219,17 @@ class Sponsors:
                 CREATE TABLE IF NOT EXISTS links (checkout TEXT PRIMARY KEY, url TEXT);
                 CREATE TABLE IF NOT EXISTS sources (slug TEXT, source TEXT, plays INTEGER, PRIMARY KEY(slug, source));
             """)
+            self.run_everywhere(db)
+
+    @staticmethod
+    def run_everywhere(db):
+        """Campaigns used to name one game. Keep a copy of the table as it was, then let every campaign run in every game."""
+        db.execute("CREATE TABLE IF NOT EXISTS campaigns_backup_one_game AS SELECT * FROM campaigns")
+        for row in db.execute("SELECT slug, draft FROM campaigns").fetchall():
+            draft = json.loads(row["draft"])
+            if draft.get("game", "all") != "all":
+                draft["game"] = "all"
+                db.execute("UPDATE campaigns SET draft=? WHERE slug=?", (json.dumps(draft), row["slug"]))
 
     @contextmanager
     def db(self):
@@ -357,7 +396,7 @@ class Sponsors:
             if not row:
                 return None
             item = campaign(row, day)
-            if item["status"] != "live" or item["game"] != game:
+            if item["status"] != "live":  # every live campaign runs in every game
                 return None
             if player is None:
                 db.execute("UPDATE campaigns SET plays=plays+1 WHERE slug=?", (slug,))
