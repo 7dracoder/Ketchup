@@ -46,6 +46,17 @@ function env(): Record<string, string | undefined> {
 /** Use the configured server, or a local server during development. */
 export function agentSocketUrl(): string | null {
   if (hasWindow && new URLSearchParams(window.location.search).has('preview')) return null;
+  return serverSocketUrl();
+}
+
+/** The API's address even in a sponsor preview, for public reads (a made game's spec and cover). */
+export function publicApiBase(): string | null {
+  const configured = env().VITE_AGENT_HTTP_URL;
+  if (configured) return configured.replace(/\/+$/, '');
+  return serverSocketUrl()?.replace(/^ws(s?):/, 'http$1:').replace(/\/ws\/?$/, '').replace(/\/+$/, '') ?? null;
+}
+
+function serverSocketUrl(): string | null {
   const e = env();
   if (e.VITE_AGENT_WS_URL) return e.VITE_AGENT_WS_URL;
   if (e.VITE_AGENT_HTTP_URL) return e.VITE_AGENT_HTTP_URL.replace(/^http(s?):/, 'ws$1:').replace(/\/+$/, '') + '/ws';

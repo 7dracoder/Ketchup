@@ -1,5 +1,5 @@
 // Typed calls to the agent server's player profile endpoints.
-import { agentHttpBase, ensureGuest, getSessionToken, tzOffset, type AccountInfo } from './WhopAccount';
+import { agentHttpBase, ensureGuest, getSessionToken, publicApiBase, tzOffset, type AccountInfo } from './WhopAccount';
 import type { MadeGame } from '../engine/MadeGame';
 
 // The marketplace never uses player credentials, even when both accounts are signed in.
@@ -177,7 +177,7 @@ export async function buildGame(body: { idea: string; context: string[]; files: 
 
 /** Absolute URL of a made game's cover, served by the API. */
 export function madeCover(game: Pick<MadeGame, 'cover'>): string {
-  return (agentHttpBase() ?? '') + game.cover;
+  return (publicApiBase() ?? '') + game.cover;
 }
 
 /** The player's own made games. Null when the server can't be reached. */
@@ -196,7 +196,7 @@ export async function myGames(): Promise<MadeGame[] | null> {
 
 /** One made game by id, for anyone with the link. */
 export async function fetchMadeGame(id: string): Promise<MadeGame | null> {
-  const base = agentHttpBase();
+  const base = publicApiBase();
   if (!base) return null;
   try {
     const res = await fetch(`${base}/studio/games/${encodeURIComponent(id)}`, { headers: headers(false), signal: AbortSignal.timeout(8000) });
