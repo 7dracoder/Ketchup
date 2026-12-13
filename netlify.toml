@@ -65,6 +65,16 @@
   to = "/create.html"
   status = 200
 
+[[redirects]]
+  from = "/pulse-tiles"
+  to = "/pulse-tiles.html"
+  status = 200
+
+[[redirects]]
+  from = "/embed/pulse-tiles"
+  to = "/pulse-tiles.html"
+  status = 200
+
 [[headers]]
   for = "/assets/*"
   [headers.values]

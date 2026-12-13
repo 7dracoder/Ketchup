@@ -782,7 +782,7 @@ _CHECKS: dict[str, Callable[[Message, Message], list[Problem]]] = {
 # Game Studio: the chat that designs a custom game, with uploads for context
 # ---------------------------------------------------------------------------
 
-STUDIO_TEMPLATES = ("neon-drift", "sky-stack", "dash-run", "orb-rush", "signal-duel", "tile-tactics")
+STUDIO_TEMPLATES = ("neon-drift", "sky-stack", "dash-run", "orb-rush", "signal-duel", "tile-tactics", "pulse-tiles")
 STUDIO_DIFFICULTIES = ("relaxed", "standard", "expert")
 STUDIO_MAX_FILES = 5
 # Vercel refuses request bodies over 4.5 MB, and base64 adds a third, so the decoded total stays near 3 MB.
@@ -822,6 +822,9 @@ def _studio_draft(draft: Any, where: str, problems: list[Problem] | None = None)
         "title": lambda v: isinstance(v, str) and 0 < len(_clean(v, 45)) <= 44,
         "rounds": lambda v: type(v) is int and 1 <= v <= 9,
         "difficulty": lambda v: v in STUDIO_DIFFICULTIES,
+        "arena": lambda v: v in ("neon", "glacier", "solar"),
+        "object": lambda v: v in ("tile", "crystal", "ring"),
+        "input": lambda v: v in ("camera", "manual"),
     }
     for key, value in draft.items():
         if key in checks and value is not None and checks[key](value):

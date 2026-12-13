@@ -72,7 +72,7 @@ class RoundForm(BaseModel):
     """One finished round, sent over HTTP when the game could not open the socket."""
     model_config = ConfigDict(extra="forbid")
     match_id: str = Field(pattern=r"^[A-Za-z0-9_.:-]{1,120}$")
-    game: Literal["sky-stack", "dash-run", "tennis", "neon-drift", "orb-rush", "signal-duel", "tile-tactics"]
+    game: Literal["sky-stack", "dash-run", "tennis", "neon-drift", "orb-rush", "signal-duel", "tile-tactics", "pulse-tiles"]
     # shortcut: the client reports its own rounds, as it does over /ws (tennis has no fixed count); verify rounds server-side before cash rewards.
     round: int = Field(ge=1, le=200)
     winner: Literal["player", "rival", "opponent", "none"]

@@ -1,3 +1,4 @@
+import { CustomCover } from '../ui/CustomCover';
 import { useState } from 'react';
 import { PlayerNav } from '../ui/PlayerNav';
 import { BrandMark } from '../ui/TopBar';
@@ -27,7 +28,7 @@ function GameTile({ game, custom }: { game: Game; custom?: CustomGame }) {
   const href = custom ? customGameLink(custom) : game.href;
   return (
     <a className="cover-tile" href={href} aria-label={`Play ${title}`} style={{ '--tile-accent': `var(--cover-${game.id})` } as React.CSSProperties}>
-      <img src={gameCover(game.id)} width="764" height="338" alt="" draggable={false} />
+      {custom ? <CustomCover game={custom} width={764} height={338} draggable={false} /> : <img src={gameCover(game.id)} width="764" height="338" alt="" draggable={false} />}
       <span className="tile-info">
         <span><span className="tile-title">{title}</span><span className="tile-category">{custom && 'Custom · '}{game.category} · {game.dimension}</span></span>
         <span className="tile-play"><Icon name="play" /></span>

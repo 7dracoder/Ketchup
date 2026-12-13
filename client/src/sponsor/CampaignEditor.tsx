@@ -11,6 +11,7 @@ const hooks = {
   'orb-rush': 'Keep the streak glowing',
   'signal-duel': 'Read the next move',
   'tile-tactics': 'Line up your next win',
+  'pulse-tiles': 'Play to the beat',
 };
 const day = (offset = 0) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
 

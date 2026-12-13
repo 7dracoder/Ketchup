@@ -21,7 +21,7 @@
       "destination": "/match"
     },
     {
-      "source": "/embed/:game(signal-duel|tile-tactics|sky-stack|dash-run|neon-drift|orb-rush)",
+      "source": "/embed/:game(signal-duel|tile-tactics|sky-stack|dash-run|neon-drift|orb-rush|pulse-tiles)",
       "destination": "/:game"
     },
     {

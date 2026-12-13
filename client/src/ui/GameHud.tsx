@@ -1,15 +1,15 @@
 import type { ReactNode } from 'react';
 
-export function GameHud({ player, rival, detail, pause, paused = false }: {
-  player: number; rival: number; detail?: ReactNode; pause?: () => void; paused?: boolean;
+export function GameHud({ player, rival, detail, pause, paused = false, playerLabel = 'You', rivalLabel = 'Rival' }: {
+  player: number; rival: number; detail?: ReactNode; pause?: () => void; paused?: boolean; playerLabel?: string; rivalLabel?: string;
 }) {
   return <>
     <div className="game-score" role="group" aria-label="Score">
       <div className="score-cards" aria-live="polite">
-        <span>You</span>
+        <span>{playerLabel}</span>
         <b key={`you-${player}`}>{player}</b>
         <b key={`rival-${rival}`}>{rival}</b>
-        <span>Rival</span>
+        <span>{rivalLabel}</span>
       </div>
       {detail && <small>{detail}</small>}
     </div>

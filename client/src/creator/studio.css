@@ -184,3 +184,5 @@
   .studio-draft :is(select, input) { font-size: 16px; }
 }
 @media (max-width: 900px) and (prefers-reduced-motion: reduce) { .studio-panel { transition: none; } }
+.studio-saved-game { display: flex; align-items: center; gap: 8px; }
+.studio-saved-game a { flex: 1; min-width: 0; }

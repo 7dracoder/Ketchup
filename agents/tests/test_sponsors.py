@@ -280,3 +280,18 @@ def test_brand_lines_are_kept_public_and_bounded(local):
     assert client.post(PATH, headers=owner, json=DRAFT).json()["brand_lines"] == []
     for bad in (["x" * 81], [""], ["line"] * 13, "not a list"):
         assert client.post(PATH, headers=owner, json={**DRAFT, "brand_lines": bad}).status_code == 422
+
+
+def test_pulse_tiles_campaign_records_a_round_once(local):
+    with local() as client:
+        sponsor = auth(client)
+        response = client.post(PATH, headers=sponsor, json={**DRAFT, "game": "pulse-tiles"})
+        assert response.is_success, response.text
+        slug = response.json()["slug"]
+        assert client.post(f"{PATH}/{slug}/checkout", headers=sponsor).json() == {"demo": True}
+        assert client.get(f"/campaigns/{slug}").json()["game"] == "pulse-tiles"
+
+        player = {"Authorization": "Bearer " + client.post("/auth/guest").json()["token"]}
+        result = {"match_id": "pulse-test", "round": 1, "game": "pulse-tiles", "winner": "player", "campaign": slug}
+        assert client.post("/rounds", headers=player, json=result).json() == {"ok": True, "counted": True, "bonus": 4}
+        assert client.post("/rounds", headers=player, json=result).json() == {"ok": True, "counted": False, "bonus": 0}

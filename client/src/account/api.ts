@@ -132,7 +132,7 @@ export async function redeemReward(id: string): Promise<{ ok: boolean; error?: s
 }
 
 export interface StudioFile { name: string; type: string; data: string }
-export interface StudioDraft { template?: string; title?: string; rounds?: number; difficulty?: string }
+export interface StudioDraft { template?: string; title?: string; rounds?: number; difficulty?: string; arena?: string; object?: string; input?: string }
 export interface StudioDesign { reply: string; draft: StudioDraft; notes: string[]; suggestions: string[] }
 export type StudioResult = { design: StudioDesign } | { design: null; why: 'off' | 'busy' | 'failed' | 'offline'; error?: string };
 

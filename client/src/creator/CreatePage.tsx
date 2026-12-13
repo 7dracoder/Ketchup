@@ -1,12 +1,13 @@
+import { CustomCover } from '../ui/CustomCover';
 import { useEffect, useRef, useState } from 'react';
 import {
-  customGameLink, DIFFICULTIES, gameNameKey, parseCustomGame, savedGames, saveCustomGame, TEMPLATES,
+  customGameLink, deleteCustomGame, DIFFICULTIES, gameNameKey, parseCustomGame, savedGames, saveCustomGame, TEMPLATES,
   type CustomGame, type Difficulty, type Template,
 } from '../engine/CustomGame';
 import { studioDesign } from '../account/api';
 import { GAMES, gameCover } from '../lobby/catalog';
 import { TopBar } from '../ui/TopBar';
-import { matchingCreations, matchingGames } from './matches';
+import { isRhythmIdea, matchingCreations, matchingGames } from './matches';
 import { Mascot, type Mood } from './Mascot';
 import { ACCEPT, MAX_FILES, MAX_TOTAL, readAttachment, sizeLabel, type Attachment } from './uploads';
 import './studio.css';
@@ -27,6 +28,7 @@ function question(draft: Draft) {
   if (!draft.template) return 'Which game would you like to build from?';
   if (!draft.title) return 'What should your game be called?';
   if (!draft.rounds) return 'How many rounds should a match last? Choose 1 to 9.';
+  if (draft.template === 'pulse-tiles' && !draft.difficulty) return 'How fast should the track play?';
   if (!draft.difficulty) return 'How tough should the rival be?';
   return 'Your game is ready to build. Create it now or tell me what to change.';
 }
@@ -41,10 +43,24 @@ function readReply(text: string, draft: Draft, bareTitle = true): Draft {
     : /\b(easy|easier|relaxed)\b/i.test(request) ? 'relaxed'
     : /\b(standard|normal|medium)\b/i.test(request) ? 'standard' : undefined;
   const next = { ...draft };
-  if (match) next.template = match.id as Template;
+  if (match && (match.id === 'pulse-tiles' || !draft.template || /\b(?:switch|remix|template)\b/i.test(request))) next.template = match.id as Template;
+  if (next.template === 'pulse-tiles') {
+    if (/\b(camera|webcam|hands?|motion)\b/i.test(request)) next.input = 'camera';
+    else if (/\b(keyboard|manual|touch)\b/i.test(request)) next.input = 'manual';
+    if (/\b(glacier|ice|icy|snow|frozen)\b/i.test(request)) next.arena = 'glacier';
+    else if (/\b(solar|sunset|fire|lava)\b/i.test(request)) next.arena = 'solar';
+    else if (/\b(neon|night|cyberpunk)\b/i.test(request)) next.arena = 'neon';
+    if (/\b(crystals?|gems?)\b/i.test(request)) next.object = 'crystal';
+    else if (/\b(rings?|hoops?)\b/i.test(request)) next.object = 'ring';
+    else if (/\b(tiles?|blocks?)\b/i.test(request)) next.object = 'tile';
+  }
   if (level) next.difficulty = level;
   if (count) next.rounds = /^\d+$/.test(count) ? Number(count) : numberWords.indexOf(count.toLowerCase());
   if (name) next.title = (name[1] ?? name[2]).trim();
+  if (next.template === 'pulse-tiles' && ((!next.title && isRhythmIdea(request)) || gameNameKey(next.title ?? '') === 'beat saber')) {
+    next.title = 'Pulse Circuit';
+    return next;
+  }
   else if (bareTitle && draft.template && !draft.title && !level && !count && (!match || gameNameKey(text) === gameNameKey(match.title))) {
     next.title = text;
     next.template = draft.template;
@@ -66,7 +82,7 @@ function draftSteps(before: Draft, after: Draft): Step[] {
   if (after.template && after.template !== before.template) steps.push({ label: 'Picked a base game', detail: templates.find(game => game.id === after.template)?.title });
   if (after.title && after.title !== before.title) steps.push({ label: 'Named the game', detail: after.title });
   if (after.rounds && after.rounds !== before.rounds) steps.push({ label: 'Set the rounds', detail: String(after.rounds) });
-  if (after.difficulty && after.difficulty !== before.difficulty) steps.push({ label: 'Set the rival', detail: difficultyNames[after.difficulty] });
+  if (after.difficulty && after.difficulty !== before.difficulty) steps.push({ label: after.template === 'pulse-tiles' ? 'Set the tempo' : 'Set the rival', detail: difficultyNames[after.difficulty] });
   return steps;
 }
 
@@ -164,7 +180,8 @@ export function CreatePage() {
       setNotice('Choose another name or play the existing game.');
       return;
     }
-    const game = parseCustomGame({ version: 1, rounds: 3, difficulty: 'standard', ...draft });
+    const layout = draft.template === 'pulse-tiles' ? { arena: 'neon', object: 'tile', input: 'manual' } : {};
+    const game = parseCustomGame({ ...layout, version: 1, rounds: 3, difficulty: 'standard', ...draft });
     if (!game) {
       setNotice('Choose a base game and enter a name of up to 44 characters.');
       return;
@@ -175,7 +192,7 @@ export function CreatePage() {
     setPanel(false);
     setTurns(previous => [...previous, {
       prompt: 'Create it', files: [], reply: `${game.title} is ready to play!`, game,
-      steps: [{ label: 'Built the game', detail: `${templates.find(t => t.id === game.template)?.title} · ${game.rounds} ${game.rounds === 1 ? 'round' : 'rounds'} · ${difficultyNames[game.difficulty]} rival` }],
+      steps: [{ label: 'Built the game', detail: `${templates.find(t => t.id === game.template)?.title} · ${game.rounds} ${game.rounds === 1 ? 'round' : 'rounds'} · ${difficultyNames[game.difficulty]} ${game.template === 'pulse-tiles' ? 'tempo' : 'rival'}` }],
     }]);
     setNotice('');
   }
@@ -224,7 +241,7 @@ export function CreatePage() {
     setFiles(startNew ? files : []);
 
     let designed: Awaited<ReturnType<typeof studioDesign>> | undefined;
-    if (sending.length || (prompt && !learned)) {
+    if (sending.length || (prompt && (!learned || (local.template === 'pulse-tiles' && !previousDraft.template)))) {
       setBusy(true);
       setTurns([...history, { prompt, files: chips, reply: '', steps: chips.map(file => ({ label: 'Reading ' + file.name })), pending: true }]);
       designed = await studioDesign({
@@ -235,9 +252,18 @@ export function CreatePage() {
     }
     const design = designed?.design;
     const proposed = design ? { ...local, ...(design.draft as Draft) } : local;
+    if (local.template === 'pulse-tiles' && (isRhythmIdea(prompt) || local.input !== previousDraft.input
+      || local.arena !== previousDraft.arena || local.object !== previousDraft.object)) {
+      proposed.template = 'pulse-tiles';
+      proposed.title = local.title ?? proposed.title;
+      if (local.input) proposed.input = local.input;
+      if (local.arena) proposed.arena = local.arena;
+      if (local.object) proposed.object = local.object;
+    }
     const { next, reply: fixes, matches } = settle(proposed, previousDraft, prompt);
     let reply = fixes;
-    if (design) reply += design.reply;
+    if (isRhythmIdea(prompt)) reply += `I’ll build a ${next.arena ?? 'neon'} rhythm track with ${next.object ?? 'tile'} targets. ${next.input === 'camera' ? 'Your hand will steer the blade.' : 'Use the keyboard, touch, or turn on the camera.'} ${question(next)}`;
+    else if (design) reply += design.reply;
     else {
       if (designed && sending.some(file => !file.text)) {
         reply += designed.why === 'off'
@@ -247,7 +273,7 @@ export function CreatePage() {
       if (next.template && next.template !== previousDraft.template) reply += 'Let’s start with ' + templates.find(game => game.id === next.template)!.title + '. ';
       reply += question(next);
     }
-    if (design?.reply && !/[?.!]$/.test(design.reply)) reply += '.';
+    if (!/[?.!]$/.test(reply.trim())) reply += '.';
     const notes = design?.notes ?? [];
     const fileSteps = chips.map((file, index) => ({ label: 'Read ' + file.name, detail: notes[index] ?? (design ? undefined : file.preview || file.type === 'application/pdf' ? 'Attached' : 'Read in your browser') }));
     if (notes.length) setContext(previous => [...previous, ...notes].slice(-10));
@@ -283,12 +309,26 @@ export function CreatePage() {
             {Array.from({ length: 9 }, (_, index) => <option key={index}>{index + 1}</option>)}
           </select>
         </label>
-        <label className="creator-field"><span id="studio-rival">Rival</span>
+        <label className="creator-field"><span id="studio-rival">{base.id === 'pulse-tiles' ? 'Tempo' : 'Rival'}</span>
           <select aria-labelledby="studio-rival" value={draft.difficulty ?? 'standard'} onChange={event => updateDraft({ difficulty: event.target.value as Difficulty })}>
             {DIFFICULTIES.map(key => <option key={key} value={key}>{difficultyNames[key]}</option>)}
           </select>
         </label>
       </div>
+      {base.id === 'pulse-tiles' && <div className="studio-settings">
+        <label className="creator-field"><span>Arena</span><select value={draft.arena ?? 'neon'}
+          onChange={event => updateDraft({ arena: event.target.value as CustomGame['arena'] })}>
+          <option value="neon">Neon</option><option value="glacier">Glacier</option><option value="solar">Solar</option>
+        </select></label>
+        <label className="creator-field"><span>Targets</span><select value={draft.object ?? 'tile'}
+          onChange={event => updateDraft({ object: event.target.value as CustomGame['object'] })}>
+          <option value="tile">Tiles</option><option value="crystal">Crystals</option><option value="ring">Rings</option>
+        </select></label>
+        <label className="creator-field"><span>Preferred controls</span><select value={draft.input ?? 'manual'}
+          onChange={event => updateDraft({ input: event.target.value as CustomGame['input'] })}>
+          <option value="manual">Keyboard or touch</option><option value="camera">Webcam</option>
+        </select></label>
+      </div>}
       {duplicate && <p className="studio-duplicate">This name is already in the arcade. <a href={duplicate.href}>Play {duplicate.title}</a></p>}
       <button type="submit" className="btn btn-primary">Create playable game</button>
     </form>
@@ -303,9 +343,15 @@ export function CreatePage() {
       </div>
       {saved.length > 0 && <section className="studio-library" aria-labelledby="your-games">
         <h2 id="your-games">Your games</h2>
-        {saved.map(game => <a key={game.title} href={customGameLink(game)} aria-label={'Play ' + game.title}>
-          <img src={gameCover(game.template)} alt="" /><span><strong>{game.title}</strong><small>{difficultyNames[game.difficulty]} · {game.rounds} {game.rounds === 1 ? 'round' : 'rounds'}</small></span>
-        </a>)}
+        {saved.map(game => <div className="studio-saved-game" key={game.title}><a href={customGameLink(game)} aria-label={'Play ' + game.title}>
+          <CustomCover game={game} /><span><strong>{game.title}</strong><small>{difficultyNames[game.difficulty]} · {game.rounds} {game.rounds === 1 ? 'round' : 'rounds'}</small></span>
+        </a><button type="button" className="btn btn-sm" aria-label={'Delete ' + game.title} onClick={() => {
+          if (!window.confirm(`Delete “${game.title}” from this browser?`)) return;
+          if (!deleteCustomGame(game)) { setNotice('Could not delete this game.'); return; }
+          setSaved(savedGames());
+          if (created?.title === game.title) reset();
+          setNotice('Game removed.');
+        }}>Delete</button></div>)}
       </section>}
     </>
   );
@@ -355,10 +401,10 @@ export function CreatePage() {
                     <Steps steps={turn.steps} pending={turn.pending} />
                     {turn.pending ? <p className="studio-typing" aria-label="Ketchup is typing"><span /><span /><span /></p> : <p>{turn.reply}</p>}
                     {turn.game && <div className="studio-ready">
-                      <img src={gameCover(turn.game.template)} alt="" />
+                      <CustomCover game={turn.game} />
                       <div>
                         <strong>{turn.game.title}</strong>
-                        <small>{difficultyNames[turn.game.difficulty]} rival · {turn.game.rounds} {turn.game.rounds === 1 ? 'round' : 'rounds'}</small>
+                        <small>{difficultyNames[turn.game.difficulty]} {turn.game.template === 'pulse-tiles' ? 'tempo' : 'rival'} · {turn.game.rounds} {turn.game.rounds === 1 ? 'round' : 'rounds'}</small>
                       </div>
                       <div className="studio-ready-actions">
                         <a className="btn btn-primary" href={customGameLink(turn.game)}>Play {turn.game.title}</a>

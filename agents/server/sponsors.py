@@ -76,7 +76,7 @@ class Draft(BaseModel):
     url: str = Field(max_length=500)
     logo: str = Field(default="", min_length=0, max_length=273090)
     color: str = Field(pattern=r"^#[a-fA-F0-9]{6}$")
-    game: Literal["sky-stack", "dash-run", "tennis", "neon-drift", "orb-rush", "signal-duel", "tile-tactics"]
+    game: Literal["sky-stack", "dash-run", "tennis", "neon-drift", "orb-rush", "signal-duel", "tile-tactics", "pulse-tiles"]
     gameTitle: str = Field(default="", min_length=0, max_length=44)
     item: str = Field(default="", min_length=0, max_length=18)
     setting: Literal["sunset", "midnight", "lagoon"] = "sunset"

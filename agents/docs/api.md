@@ -68,7 +68,7 @@ Body (JSON, at most 4.4 MB; checked by `check_studio_request` in `server/contrac
 | Field | What |
 | --- | --- |
 | `idea` | The player's message, up to 600 characters. |
-| `draft` | Optional current draft: `template` (`neon-drift`, `sky-stack`, `dash-run`, `orb-rush`, `signal-duel`, `tile-tactics`), `title` (44 characters), `rounds` (1–9), `difficulty` (`relaxed`, `standard`, `expert`). |
+| `draft` | Optional current draft: `template` (`neon-drift`, `sky-stack`, `dash-run`, `orb-rush`, `signal-duel`, `tile-tactics`, `pulse-tiles`), `title` (44 characters), `rounds` (1–9), `difficulty` (`relaxed`, `standard`, `expert`). Pulse Tiles also accepts `arena` (`neon`, `glacier`, `solar`), `object` (`tile`, `crystal`, `ring`), and `input` (`camera`, `manual`). |
 | `context` | Optional notes from earlier replies (up to 10, 240 characters each), so files are sent once. |
 | `files` | Up to 5 `{name, type, data}`, `data` base64. Types: `image/png`, `image/jpeg`, `image/webp`, `image/gif`, `application/pdf` (each up to 3 MB), `text/plain`, `text/markdown` (each up to 200 KB, UTF-8). Up to 3.2 MB together. The bytes must match the type. |
 
