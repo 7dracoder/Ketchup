@@ -1,0 +1,6 @@
+.made-stage { display: grid; place-items: center; min-height: calc(100dvh - 52px); overflow: hidden; }
+.made-canvas { display: block; width: min(100%, calc((100dvh - 52px) * 100 / 56)); aspect-ratio: 100 / 56; touch-action: none; border-radius: var(--radius); }
+.made-pads { position: absolute; z-index: 3; bottom: 14px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; }
+.made-pads button { min-width: 52px; min-height: 48px; touch-action: none; user-select: none; }
+.made-missing { display: grid; justify-items: center; gap: 12px; padding: 80px 20px; text-align: center; }
+@media (hover: hover) and (pointer: fine) { .made-pads { opacity: .72; } }

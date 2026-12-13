@@ -12,6 +12,9 @@
              the game's socket messages in batches over HTTP, and what the agents sent back (http_session.py)
     /studio/design
              Game Studio's designer: idea, uploads and draft in, next draft out (claude.py)
+    /studio/build, /studio/games
+             Game Studio's builder: a new game spec from the idea (claude.py, or studio.py's
+             code-only builder), and the player's saved games with their covers (studio.py)
     /billing/checkout, /billing/code, /webhooks/whop
              the paid plan, and the owner code that unlocks it without paying (billing.py)
     /screen  the second screen's page, when the folder holds an index.html
@@ -42,15 +45,16 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from . import bilt, billing, google, hosted, keys, players, publish, rewards, whop
-from . import claude
+from . import claude, studio
 from .profiles import ProfileStore, rival_notes
 from .progress import ProgressStore
-from .contract import STUDIO_MAX_BODY, check_setup, check_studio_request, studio_reply
+from .contract import (GAME_SHAPES, GAME_THEMES, STUDIO_MAX_BODY, check_game_spec, check_setup,
+                       check_studio_request, studio_reply, _clean)
 from .hub import Hub
 from .interfaces import Adapter, Designer, Watcher, trace_message
 from .http_session import HttpSession
 from .session import Parts, Session, Settings
-from .sponsors import Credentials, DesignBrief, Draft, Problem, Sponsors, World
+from .sponsors import DRAFT_MAX_BODY, Credentials, DesignBrief, Draft, Problem, Sponsors, World
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SCREEN = "demo/tennis-screen"
@@ -72,7 +76,8 @@ class RoundForm(BaseModel):
     """One finished round, sent over HTTP when the game could not open the socket."""
     model_config = ConfigDict(extra="forbid")
     match_id: str = Field(pattern=r"^[A-Za-z0-9_.:-]{1,120}$")
-    game: Literal["sky-stack", "dash-run", "tennis", "neon-drift", "orb-rush", "signal-duel", "tile-tactics"]
+    # An arcade game, or a game made in Game Studio (`made-` and ten letters or digits).
+    game: str = Field(pattern=r"^(sky-stack|dash-run|tennis|neon-drift|orb-rush|signal-duel|tile-tactics|pulse-tiles|made-[a-z0-9]{10})$")
     # shortcut: the client reports its own rounds, as it does over /ws (tennis has no fixed count); verify rounds server-side before cash rewards.
     round: int = Field(ge=1, le=200)
     winner: Literal["player", "rival", "opponent", "none"]
@@ -83,7 +88,7 @@ class RoundForm(BaseModel):
 class RivalForm(BaseModel):
     """A finished round, for one rival line over HTTP when the game has no socket."""
     model_config = ConfigDict(extra="forbid")
-    game: Literal["sky-stack", "dash-run", "tennis", "neon-drift", "orb-rush", "signal-duel", "tile-tactics"]
+    game: str = Field(pattern=r"^(sky-stack|dash-run|tennis|neon-drift|orb-rush|signal-duel|tile-tactics|pulse-tiles|made-[a-z0-9]{10})$")
     round: int = Field(ge=1, le=200)
     winner: Literal["player", "rival", "opponent", "none"]
     player: int = Field(default=0, ge=0, le=9999)
@@ -91,7 +96,7 @@ class RivalForm(BaseModel):
     campaign: str | None = Field(default=None, max_length=80)
 
 
-GAMES = ("sky-stack", "dash-run", "tennis", "neon-drift", "orb-rush", "signal-duel", "tile-tactics")
+GAMES = ("sky-stack", "dash-run", "tennis", "neon-drift", "orb-rush", "signal-duel", "tile-tactics", "pulse-tiles")
 # How long one /rival/sync reply may wait for a read or a look in flight. The game never waits on the reply.
 SYNC_WAIT = float(os.environ.get("NPC_SYNC_WAIT_SECONDS", "12"))
 SYNC_MAX_BODY = 262144
@@ -108,6 +113,7 @@ class SyncForm(BaseModel):
 
 RIVAL_LINE_GAP = float(os.environ.get("NPC_RIVAL_LINE_SECONDS", "6"))
 STUDIO_GAP = float(os.environ.get("NPC_STUDIO_SECONDS", "3"))
+BUILD_GAP = float(os.environ.get("NPC_STUDIO_BUILD_SECONDS", "8"))
 
 
 def _load_part(name: str) -> Any:
@@ -149,6 +155,7 @@ def create_app(
     settings.progress_dir = data / "progress"
     progress_store = ProgressStore(settings.progress_dir)
     sponsors = Sponsors(data)
+    made_games = studio.Games(data)
     profile_store = ProfileStore(settings.profiles_dir)
     reward_lock = asyncio.Lock()
     entitlements = billing.Entitlements(data / "entitlements.json")
@@ -374,7 +381,7 @@ def create_app(
     async def sponsor_form(request, model):
         body = bytearray()
         async for chunk in request.stream():
-            if len(body) + len(chunk) > (300000 if model is Draft else 4096):
+            if len(body) + len(chunk) > (DRAFT_MAX_BODY if model is Draft else 4096):
                 raise Problem(413, "Request too large.")
             body.extend(chunk)
         try:
@@ -606,8 +613,7 @@ def create_app(
         if form.campaign and random.random() < .4:
             try:
                 item = await run_in_threadpool(sponsors.public, form.campaign)
-                if item["game"] == form.game:
-                    sponsor = {"brand": item["brand"], "tagline": item.get("tagline") or item["callout"]}
+                sponsor = {"brand": item["brand"], "tagline": item.get("tagline") or item["callout"]}
             except Problem:
                 pass
         from .config import WATCHER_MODEL
@@ -647,7 +653,10 @@ def create_app(
         if messages and messages[0][0] == 0 and messages[0][1].get("type") == "setup":
             setup = {**messages.pop(0)[1], "match_id": form.match_id}
             problems = check_setup(setup)
-            if setup.get("game") not in GAMES:
+            made = made_games.get(str(setup.get("game"))) if str(setup.get("game", "")).startswith("made-") else None
+            if made is not None:
+                setup = {**made["setup"], "match_id": form.match_id}   # the stored setup, never the client's copy
+            elif setup.get("game") not in GAMES:
                 problems.append({"about": "Only the arcade's own games sync over HTTP.", "where": "setup.game", "got": setup.get("game")})
             if problems:
                 return JSONResponse({"messages": [{"type": "error", "match_id": form.match_id, **problem} for problem in problems[:10]],
@@ -716,6 +725,103 @@ def create_app(
             design = None
         return JSONResponse({"design": design, **({} if design else {"why": "failed"})},
                             headers={"Cache-Control": "no-store"})
+
+    last_build: dict[str, float] = {}  # shortcut: per-instance memory; the daily allowance is shared in Postgres
+
+    async def studio_player(request: Request):
+        account = await whop.account_for(_token_from(request))
+        user_id = (account.user or {}).get("id")
+        if not user_id:
+            raise Problem(401, "Start playing first.")
+        return account, str(user_id)
+
+    @app.post("/studio/build")
+    async def studio_build(request: Request) -> JSONResponse:
+        """Build a NEW game from the idea and uploads and save it. Claude when allowed, else the code-only builder."""
+        account, user_id = await studio_player(request)
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > STUDIO_MAX_BODY:
+                raise Problem(413, "Uploads are too large. Keep files under 3 MB together.")
+            body.extend(chunk)
+        try:
+            raw = json.loads(body)
+        except ValueError:
+            raise Problem(422, "The body must be JSON.")
+        base_id = raw.pop("base", None) if isinstance(raw, dict) else None
+        if base_id is not None and not (isinstance(base_id, str) and studio.GAME_ID.match(base_id)):
+            raise Problem(422, "`base` must be a made game id.")
+        if isinstance(raw, dict):
+            raw.pop("draft", None)
+        request_body, problems = await run_in_threadpool(check_studio_request, raw)
+        if problems:
+            return JSONResponse({"game": None, "error": problems[0]["about"], "problems": problems}, status_code=422)
+        base = await run_in_threadpool(made_games.get, base_id) if base_id else None
+        base_spec = base["spec"] if base else None
+        spec, reply, notes, why = None, "", [], None
+        if not (real_parts and claude.enabled()):
+            why = "off"
+        elif time.monotonic() - last_build.get(user_id, -BUILD_GAP) < BUILD_GAP:
+            why = "busy"
+        elif not await run_in_threadpool(made_games.take_build, user_id, account.adaptive):
+            why = "limit"
+        else:
+            last_build[user_id] = time.monotonic()
+            from .config import DESIGNER_MODEL
+            try:
+                answer = await asyncio.wait_for(claude.studio_build(
+                    DESIGNER_MODEL, request_body, base_spec, list(GAME_SHAPES), list(GAME_THEMES)), 50)
+                spec, _ = check_game_spec(answer.get("spec") if isinstance(answer, dict) else None)
+                reply = _clean(answer.get("reply"), 300) if spec else ""
+                notes = [n for n in (_clean(n, 200) for n in (answer.get("notes") or [])[:8]) if n] if spec else []
+            except (RuntimeError, TimeoutError, ValueError, AttributeError, httpx.HTTPError) as problem:
+                print(f"[studio] No build: {type(problem).__name__}: {str(problem)[:120]}")
+            if spec is None:
+                why = "failed"
+        if spec is None:
+            spec = studio.keyword_spec(request_body["idea"] or " ".join(f["name"] for f in request_body["files"]), base_spec)
+        try:
+            record = await run_in_threadpool(made_games.save, user_id, spec,
+                                             base_id if base and base.get("owner") == user_id else None)
+        except OverflowError as exc:
+            raise Problem(409, str(exc))
+        return JSONResponse({"game": studio.public(record, user_id), "reply": reply, "notes": notes,
+                             "source": "model" if why is None else "keywords", **({"why": why} if why else {})},
+                            headers={"Cache-Control": "no-store"})
+
+    @app.get("/studio/games")
+    async def my_games(request: Request):
+        _, user_id = await studio_player(request)
+        return {"games": [studio.public(r, user_id) for r in await run_in_threadpool(made_games.mine, user_id)]}
+
+    @app.get("/studio/games/{game_id}")
+    async def made_game(request: Request, game_id: str):
+        record = await run_in_threadpool(made_games.get, game_id)
+        if record is None:
+            raise Problem(404, "Game not found.")
+        user = whop.read_token(_token_from(request))
+        return studio.public(record, str(user["id"]) if user else None)
+
+    @app.get("/studio/games/{game_id}/cover.svg", response_model=None)
+    async def made_cover(game_id: str):
+        record = await run_in_threadpool(made_games.get, game_id)
+        if record is None:
+            raise Problem(404, "Game not found.")
+        from fastapi.responses import Response
+        return Response(record["cover"], media_type="image/svg+xml", headers={
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+            "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
+
+    @app.delete("/studio/games/{game_id}")
+    async def delete_made_game(request: Request, game_id: str):
+        _, user_id = await studio_player(request)
+        try:
+            await run_in_threadpool(made_games.delete, user_id, game_id)
+        except KeyError:
+            raise Problem(404, "Game not found.")
+        except PermissionError as exc:
+            raise Problem(403, str(exc))
+        return {"ok": True}
 
     @app.post("/rewards/redeem")
     async def redeem(request: Request) -> JSONResponse:

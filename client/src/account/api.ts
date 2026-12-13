@@ -1,5 +1,6 @@
 // Typed calls to the agent server's player profile endpoints.
-import { agentHttpBase, ensureGuest, getSessionToken, tzOffset, type AccountInfo } from './WhopAccount';
+import { agentHttpBase, ensureGuest, getSessionToken, publicApiBase, tzOffset, type AccountInfo } from './WhopAccount';
+import type { MadeGame } from '../engine/MadeGame';
 
 // The marketplace never uses player credentials, even when both accounts are signed in.
 export async function marketplace<T>(path: string, method = 'GET', body?: unknown, token?: string): Promise<T> {
@@ -132,7 +133,7 @@ export async function redeemReward(id: string): Promise<{ ok: boolean; error?: s
 }
 
 export interface StudioFile { name: string; type: string; data: string }
-export interface StudioDraft { template?: string; title?: string; rounds?: number; difficulty?: string }
+export interface StudioDraft { template?: string; title?: string; rounds?: number; difficulty?: string; arena?: string; object?: string; input?: string }
 export interface StudioDesign { reply: string; draft: StudioDraft; notes: string[]; suggestions: string[] }
 export type StudioResult = { design: StudioDesign } | { design: null; why: 'off' | 'busy' | 'failed' | 'offline'; error?: string };
 
@@ -150,5 +151,70 @@ export async function studioDesign(body: { idea: string; draft: StudioDraft; con
     return { design: null, why: data.why ?? 'failed', error: res.ok ? undefined : data.error };
   } catch {
     return { design: null, why: 'offline' };
+  }
+}
+
+export type BuildResult =
+  | { game: MadeGame; reply: string; notes: string[]; source: 'model' | 'keywords'; why?: 'off' | 'busy' | 'limit' | 'failed' }
+  | { game: null; error: string };
+
+/** Game Studio's builder (POST /studio/build): a NEW game from the idea and uploads, saved under this player. */
+export async function buildGame(body: { idea: string; context: string[]; files: StudioFile[]; base?: string }): Promise<BuildResult> {
+  const base = agentHttpBase();
+  if (!base) return { game: null, error: 'Game Studio needs the arcade server, which this build does not have.' };
+  await ensureGuest();
+  try {
+    const res = await fetch(`${base}/studio/build`, {
+      method: 'POST', headers: headers(true), body: JSON.stringify(body), signal: AbortSignal.timeout(70000),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.game) return data as BuildResult;
+    return { game: null, error: data.error || (res.status === 401 ? 'Start playing first.' : 'Could not build that game. Try again.') };
+  } catch {
+    return { game: null, error: 'Couldn’t reach the server. Check your connection and try again.' };
+  }
+}
+
+/** Absolute URL of a made game's cover, served by the API. */
+export function madeCover(game: Pick<MadeGame, 'cover'>): string {
+  return (publicApiBase() ?? '') + game.cover;
+}
+
+/** The player's own made games. Null when the server can't be reached. */
+export async function myGames(): Promise<MadeGame[] | null> {
+  const base = agentHttpBase();
+  if (!base) return null;
+  await ensureGuest();
+  try {
+    const res = await fetch(`${base}/studio/games`, { headers: headers(false), cache: 'no-store', signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return res.status === 401 ? [] : null;
+    return ((await res.json()).games ?? []) as MadeGame[];
+  } catch {
+    return null;
+  }
+}
+
+/** One made game by id, for anyone with the link. */
+export async function fetchMadeGame(id: string): Promise<MadeGame | null> {
+  const base = publicApiBase();
+  if (!base) return null;
+  try {
+    const res = await fetch(`${base}/studio/games/${encodeURIComponent(id)}`, { headers: headers(false), signal: AbortSignal.timeout(8000) });
+    return res.ok ? (await res.json()) as MadeGame : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Delete one of the player's made games (and its cover) on the server. Resolves with an error message, or null. */
+export async function deleteMadeGame(id: string): Promise<string | null> {
+  const base = agentHttpBase();
+  if (!base) return 'The arcade server is unavailable.';
+  try {
+    const res = await fetch(`${base}/studio/games/${encodeURIComponent(id)}`, { method: 'DELETE', headers: headers(false) });
+    if (res.ok || res.status === 404) return null;
+    return res.status === 403 ? 'Only the player who made this game can delete it.' : 'Could not delete this game.';
+  } catch {
+    return 'Couldn’t reach the server.';
   }
 }

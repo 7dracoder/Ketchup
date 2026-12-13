@@ -2,6 +2,7 @@ import stackCover from '../assets/sky-stack-cover.webp';
 import runCover from '../assets/dash-run-cover.webp';
 
 export function gameCover(id: string) {
+  if (id === 'pulse-tiles') return '/art/pulse-tiles.svg';
   if (id === 'sky-stack') return stackCover;
   if (id === 'dash-run') return runCover;
   return `/art/${id}.webp`;
@@ -14,6 +15,7 @@ export const GAMES = [
   { id: 'tennis', title: 'Tennis', category: 'Sports', href: '/match', dimension: '3D', blurb: 'Take the court against a rival that learns your favorite shots.' },
   { id: 'orb-rush', title: 'Orb Rush', category: 'Action', href: '/orb-rush', dimension: '3D', blurb: 'Pilot a hover bot and grab glowing orbs before your rival gets there.' },
   { id: 'signal-duel', title: 'Signal Duel', category: 'Mind games', href: '/signal-duel', dimension: '2D', blurb: 'Choose a signal and read your rival over seven rounds.' },
+  { id: 'pulse-tiles', title: 'Pulse Tiles', category: 'Action', href: '/pulse-tiles', dimension: '3D', blurb: 'Hit incoming tiles on the beat with keys, touch, or webcam hand tracking.' },
   { id: 'tile-tactics', title: 'Tile Tactics', category: 'Strategy', href: '/tile-tactics', dimension: '2D', blurb: 'Make three in a row before your rival blocks your opening.' },
 ] as const;
 

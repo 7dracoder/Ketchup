@@ -782,7 +782,7 @@ _CHECKS: dict[str, Callable[[Message, Message], list[Problem]]] = {
 # Game Studio: the chat that designs a custom game, with uploads for context
 # ---------------------------------------------------------------------------
 
-STUDIO_TEMPLATES = ("neon-drift", "sky-stack", "dash-run", "orb-rush", "signal-duel", "tile-tactics")
+STUDIO_TEMPLATES = ("neon-drift", "sky-stack", "dash-run", "orb-rush", "signal-duel", "tile-tactics", "pulse-tiles")
 STUDIO_DIFFICULTIES = ("relaxed", "standard", "expert")
 STUDIO_MAX_FILES = 5
 # Vercel refuses request bodies over 4.5 MB, and base64 adds a third, so the decoded total stays near 3 MB.
@@ -822,6 +822,9 @@ def _studio_draft(draft: Any, where: str, problems: list[Problem] | None = None)
         "title": lambda v: isinstance(v, str) and 0 < len(_clean(v, 45)) <= 44,
         "rounds": lambda v: type(v) is int and 1 <= v <= 9,
         "difficulty": lambda v: v in STUDIO_DIFFICULTIES,
+        "arena": lambda v: v in ("neon", "glacier", "solar"),
+        "object": lambda v: v in ("tile", "crystal", "ring"),
+        "input": lambda v: v in ("camera", "manual"),
     }
     for key, value in draft.items():
         if key in checks and value is not None and checks[key](value):
@@ -918,4 +921,156 @@ def studio_reply(reply: Any) -> dict[str, Any] | None:
         "draft": _studio_draft(reply.get("draft"), "draft"),
         "notes": [n for n in (_clean(n, 200) for n in notes[:STUDIO_MAX_FILES + 3]) if n],
         "suggestions": [c for c in (_clean(c, 40) for c in chips[:4]) if c],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Game Studio: a new game, as a declarative spec the client's generic engine runs
+# ---------------------------------------------------------------------------
+
+def _game_art() -> dict[str, Any]:
+    import json
+    from pathlib import Path
+    return json.loads((Path(__file__).with_name("game_art.json")).read_text(encoding="utf-8"))
+
+
+GAME_ART = _game_art()
+GAME_SHAPES = tuple(GAME_ART["shapes"])
+GAME_THEMES = tuple(GAME_ART["themes"])
+GAME_MODES = ("runner", "dodge", "arena", "timing")
+GAME_ACTIONS = {"runner": ("jump",), "dodge": ("shoot", "dash"), "arena": ("dash",), "timing": ("tap",)}
+GAME_ROLES = ("hazard", "pickup")
+GAME_MAX_ENTITIES = 6
+_MODE_PLAYER = {"runner": "runner", "dodge": "ship", "arena": "robot", "timing": "chef"}
+_MODE_DEFAULTS = {
+    "runner": [{"id": "crate", "name": "Crate", "role": "hazard", "shape": "crate"},
+               {"id": "coin", "name": "Coin", "role": "pickup", "shape": "coin"}],
+    "dodge": [{"id": "rock", "name": "Rock", "role": "hazard", "shape": "rock"},
+              {"id": "star", "name": "Star", "role": "pickup", "shape": "star"}],
+    "arena": [{"id": "gem", "name": "Gem", "role": "pickup", "shape": "gem"},
+              {"id": "bolt", "name": "Spark", "role": "hazard", "shape": "bolt"}],
+    "timing": [{"id": "egg", "name": "Egg", "role": "pickup", "shape": "egg"},
+               {"id": "flame", "name": "Burn", "role": "hazard", "shape": "flame"}],
+}
+
+
+def _slug(text: Any, limit: int = 24) -> str:
+    import re
+    return re.sub(r"[^a-z0-9]+", "_", str(text).lower()).strip("_")[:limit]
+
+
+def _number(value: Any, low: float, high: float, default: float, whole: bool = False) -> float | int:
+    if not _is_number(value):
+        return default
+    value = min(high, max(low, value))
+    return int(round(value)) if whole else round(float(value), 2)
+
+
+def check_game_spec(raw: Any) -> tuple[dict[str, Any] | None, list[Problem]]:
+    """Repair a model's (or a player's) game spec into one the engine can run.
+
+    Unknown fields are dropped, numbers are clamped, missing parts get defaults for
+    the mode. Returns None only when there is no usable title or mode.
+    """
+    problems: list[Problem] = []
+    if not isinstance(raw, dict):
+        return None, [_problem("A game spec must be a JSON object.", "spec", None)]
+    title = _clean(raw.get("title"), 44)
+    mode = raw.get("mode")
+    if not title:
+        problems.append(_problem("The game needs a title.", "spec.title", raw.get("title")))
+    if mode not in GAME_MODES:
+        problems.append(_problem(f"`mode` must be one of: {', '.join(GAME_MODES)}.", "spec.mode", mode))
+    if problems:
+        return None, problems
+    theme = raw.get("theme") if raw.get("theme") in GAME_THEMES else "dusk"
+    if raw.get("theme") not in GAME_THEMES:
+        problems.append(_problem("Unknown theme; used dusk.", "spec.theme", raw.get("theme")))
+
+    def actor(value: Any, default_name: str, default_shape: str) -> dict[str, str]:
+        value = value if isinstance(value, dict) else {}
+        shape = value.get("shape") if value.get("shape") in GAME_SHAPES else default_shape
+        return {"name": _clean(value.get("name"), 20) or default_name, "shape": shape}
+
+    action = raw.get("action") if isinstance(raw.get("action"), dict) else {}
+    kind = action.get("kind") if action.get("kind") in GAME_ACTIONS[mode] else GAME_ACTIONS[mode][0]
+    entities: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for index, item in enumerate(raw.get("entities") if isinstance(raw.get("entities"), list) else []):
+        if len(entities) >= GAME_MAX_ENTITIES:
+            problems.append(_problem(f"At most {GAME_MAX_ENTITIES} kinds of things; kept the first.", "spec.entities", index))
+            break
+        if not isinstance(item, dict) or item.get("role") not in GAME_ROLES:
+            problems.append(_problem("Each entity needs a role: hazard or pickup.", f"spec.entities.{index}", None))
+            continue
+        name = _clean(item.get("name"), 20) or item["role"].title()
+        ident = _slug(item.get("id") or name) or f"thing_{index}"
+        while ident in seen or ident in RESERVED_IDS:
+            ident += "_x"
+        seen.add(ident)
+        pickup = item["role"] == "pickup"
+        entities.append({
+            "id": ident, "name": name, "role": item["role"],
+            "shape": item.get("shape") if item.get("shape") in GAME_SHAPES else ("coin" if pickup else "rock"),
+            "points": _number(item.get("points"), 1, 10, 1, True) if pickup else _number(item.get("points"), -5, 0, -1, True),
+            "rate": _number(item.get("rate"), .2, 3, 1),
+            "speed": _number(item.get("speed"), .5, 3, 1),
+            "size": _number(item.get("size"), .6, 2, 1),
+        })
+    for role in GAME_ROLES:
+        if not any(e["role"] == role for e in entities):
+            fallback = next(e for e in _MODE_DEFAULTS[mode] if e["role"] == role)
+            ident = fallback["id"] if fallback["id"] not in seen else fallback["id"] + "_x"
+            entities.append({**fallback, "id": ident, "points": 1 if role == "pickup" else -1, "rate": 1, "speed": 1, "size": 1})
+            problems.append(_problem(f"Added a default {role}.", "spec.entities", None))
+    goal = raw.get("goal") if isinstance(raw.get("goal"), dict) else {}
+    goal_kind = "distance" if mode == "runner" and goal.get("kind") == "distance" else "score"
+    spec = {
+        "version": 2,
+        "title": title,
+        "tagline": _clean(raw.get("tagline"), 90) or f"A {mode} game made in Game Studio.",
+        "mode": mode,
+        "theme": theme,
+        "rounds": _number(raw.get("rounds"), 1, 9, 3, True),
+        "seconds": _number(raw.get("seconds"), 15, 90, 30, True),
+        "difficulty": raw.get("difficulty") if raw.get("difficulty") in STUDIO_DIFFICULTIES else "standard",
+        "player": actor(raw.get("player"), "You", _MODE_PLAYER[mode]),
+        "rival": actor(raw.get("rival"), "Rival", _MODE_PLAYER[mode]),
+        "action": {"kind": kind, "label": _clean(action.get("label"), 16) or kind.title()},
+        "entities": entities,
+        "goal": {"kind": goal_kind, "label": _clean(goal.get("label"), 24) or ("Finish line" if goal_kind == "distance" else "Points")},
+    }
+    return spec, problems
+
+
+RIVAL_PACES = {"steady": "Keeps an even pace all round.", "fast_start": "Pushes hard early, then eases off.",
+               "late_push": "Saves energy and surges at the end."}
+RIVAL_RISKS = {"safe": "Avoids hazards and takes sure points.", "greedy": "Chases big pickups and takes more hits."}
+
+
+def game_setup(game_id: str, spec: dict[str, Any]) -> Message:
+    """The `setup` a made game sends, built from its spec so it always passes `check_setup`."""
+    kinds = [e["id"] for e in spec["entities"]]
+    return {
+        "type": "setup", "match_id": f"{game_id}-template", "game": game_id, "mode": "live",
+        "about": f"{spec['title']}: {spec['tagline']} A {spec['mode']} game. "
+                 f"{spec['player']['name']} plays {spec['rival']['name']} over {spec['rounds']} rounds of {spec['seconds']} seconds.",
+        "goal": "Read how the player plays and keep each round close.",
+        "plan": {"rounds": spec["rounds"], "break_every": 0, "break_seconds": 0, "update_seconds": 10},
+        "lists": {"zones": ["left", "middle", "right"], "timings": ["early", "on_time", "late"], "kinds": kinds},
+        "npcs": {"rival": {"about": f"{spec['rival']['name']}, the player's opponent.", "decisions": {
+            "pace": {"when": "At the start of each round.", "options": dict(RIVAL_PACES)},
+            "risk": {"when": "At the start of each round.", "options": dict(RIVAL_RISKS)},
+        }}},
+        "events": {
+            "move": {"about": "Where the player is.", "fields": {"zone": "zones"}},
+            "pickup": {"about": "The player grabbed something.", "fields": {"kind": "kinds", "zone": "zones"}},
+            "hit": {"about": "The player hit a hazard.", "fields": {"kind": "kinds", "zone": "zones"}},
+            "action": {"about": f"The player used {spec['action']['label']}.", "fields": {"timing": "timings", "zone": "zones"}},
+        },
+        "facts": {"lead": ["ahead", "behind", "level"]},
+        "default_behaviour": {"version": 1, "npcs": {"rival": {"decisions": {
+            "pace": {name: {"base": 1} for name in RIVAL_PACES},
+            "risk": {name: {"base": 1} for name in RIVAL_RISKS},
+        }, "rules": []}}},
     }

@@ -47,11 +47,20 @@ export function SponsorBurst() {
 export function SponsorLink() {
   const campaign = useCampaign();
   if (!campaign) return null;
-  return <a className="btn sponsor-link" href={campaign.url} target="_blank" rel="noopener noreferrer sponsored"
-    style={{ '--sponsor': campaign.color } as CSSProperties}
-    onClick={() => { if (!isPreview() && campaign.status === 'live') trackClick(campaign.slug); }}>
+  const click = () => { if (!isPreview() && campaign.status === 'live') trackClick(campaign.slug); };
+  const link = <a className="btn sponsor-link" href={campaign.url} target="_blank" rel="noopener noreferrer sponsored"
+    style={{ '--sponsor': campaign.color } as CSSProperties} onClick={click}>
     {campaign.cta} <span aria-hidden="true">↗</span>
   </a>;
+  if (!campaign.banner) return link;
+  // The sponsor's uploaded banner, between rounds, above its link.
+  return <span className="sponsor-banner-wrap">
+    <a className="sponsor-banner" href={campaign.url} target="_blank" rel="noopener noreferrer sponsored" tabIndex={-1}
+      aria-hidden="true" onClick={click} style={{ '--sponsor': campaign.color } as CSSProperties}>
+      <img src={campaign.banner} alt="" />
+    </a>
+    {link}
+  </span>;
 }
 
 /** An animated ad band inside a 2D game board. Decorative: it never takes focus or clicks. */

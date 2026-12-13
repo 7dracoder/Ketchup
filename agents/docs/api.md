@@ -15,18 +15,24 @@ Use `Authorization: Bearer <token>` on subsequent `/sponsor` requests, including
 
 - `GET /sponsor/campaigns` returns `{campaigns,demo,price}`. POST there to create a
   draft; PUT or DELETE `/sponsor/campaigns/{slug}` to replace or delete an unpaid draft.
+- A campaign is an ad, not a game: it runs in **every** game, Game Studio's made games included.
+  Each game visit picks one live campaign at random, weighted by the points it has left.
 - Editable JSON: `brand`, `description`, `audience`, `message`, `callout`, `cta`, HTTPS
-  `url`, optional `logo` (empty string or static PNG data URL up to 200 KiB), `color`
-  (`#rrggbb`), `game`, `points` (1–10), `dailyCap` (1–100), `budget` (1–100000),
+  `url`, optional `logo` (empty string or a static PNG, JPEG or WebP data URL up to 200 KiB and
+  4 megapixels), optional `banner` (same types, up to 600 KiB, shown between rounds), `color`
+  (`#rrggbb`), `points` (1–10), `dailyCap` (1–100), `budget` (1–100000),
   `start` and `end` (inclusive UTC YYYY-MM-DD), and optional `tagline` (up to 32 characters,
   shown as the in-game callout; games fall back to `callout`), and optional `brand_lines` (up to
   12 lines of 1–80 characters about what the brand does; games rotate them as in-game comment
   bubbles, never the same line twice in a row, and fall back to `tagline`, `callout` and `message`).
   The response adds `slug`, `status`,
   `plays`, `rounds`, `issued`, `clicks`.
-- Sky Stack, Dash Run and Neon Drift also accept optional `gameTitle` (44 characters),
-  `item` (18 characters), `setting` (`sunset`, `midnight`, `lagoon`) and `difficulty`
-  (`relaxed`, `standard`, `expert`). Item scores are separate from campaign rewards.
+  The server checks that image bytes match the named type (`server/sponsors.py` `image_upload`);
+  anything else is 422. Draft bodies may be up to 1.2 MB.
+- `game` is optional and stored as `all`. Older drafts named one game; on start the server copies
+  the `campaigns` table to `campaigns_backup_one_game` (once) and sets every draft's `game` to `all`.
+  Optional `gameTitle`, `item`, `setting` and `difficulty` are still accepted for old drafts but no
+  game reads them.
 - Authenticated `POST /sponsor/design` sends `brand`, `description`, `audience`, `request`
   and `current` (creative settings as text) to Claude. Returns a proposed game, world
   settings, message, callout and CTA without saving or paying. Requires Claude and
@@ -44,22 +50,62 @@ Use `Authorization: Bearer <token>` on subsequent `/sponsor` requests, including
   platforms: `direct`, `embed`, `x`, `facebook`, `reddit`, `linkedin`, `whatsapp`, `telegram`,
   `discord`, `itch`, `crazygames`, `poki`, `gamedistribution`, `newgrounds`; anything else counts as `other`.
 - `GET /campaigns` returns `{campaigns}`; `GET /campaigns/{slug}` returns one live
-  campaign. Neither exposes audience, budget, dates or stats. POST `/campaigns/{slug}/click`
-  for an outbound CTA click.
+  campaign. Neither exposes audience, budget, dates or stats; each adds `weight`, the points it has
+  left, for the random pick. POST `/campaigns/{slug}/click` for an outbound CTA click.
 
-On `/ws` add `campaign=<slug>` (and optional `src=<platform>`) alongside the **player** `session` token. Use the
-matching live `setup.game` (`sky-stack`, `dash-run`, `tennis`, `neon-drift`, `orb-rush`, `signal-duel` or
-`tile-tactics`). Do not bind a campaign in previews; `preview=1` also disables binding.
+On `/ws` add `campaign=<slug>` (and optional `src=<platform>`) alongside the **player** `session` token, with any
+`setup.game`. Do not bind a campaign in previews; `preview=1` also disables binding.
 No message changes: the existing checked `round_end` awards a bonus once per round in
 the match, limited by remaining player UTC daily points and campaign budget. Paused,
 expired and exhausted campaigns award nothing. Hosts without WebSockets take the same
 round over HTTP: `POST /rounds` with `{match_id,game,round,winner,campaign,source}` (see running.md).
-A game opened without `campaign` loads the live campaign for its `game` from `GET /campaigns`
+A game opened without `campaign` picks one live campaign from `GET /campaigns`
 in the background and binds it the same way once it arrives.
 
 ## Game Studio (optional)
 
-`POST /studio/design` is the designer behind the arcade's Game Studio (`/create`). It needs a player
+### Made games: `POST /studio/build` and `/studio/games`
+
+Game Studio builds a **new** game from the player's words and uploads. A made game is a declarative
+spec that the client's generic engine (`client/src/engine/MadeGame.ts`) runs, plus the `setup` the
+game sends (so the rival's adapter and `pick` work as in any other game) and a cover SVG.
+
+`POST /studio/build` takes the same body as `/studio/design` below, except `draft`, plus an optional
+`base` (a made game id, to change that game). It needs a player token (401 without one). With
+`ANTHROPIC_API_KEY`, Claude writes the spec through `server/claude.py` `studio_build`; each player gets
+`NPC_STUDIO_FREE_DAILY` (3) model builds per UTC day on the free plan and `NPC_STUDIO_PRO_DAILY` (40) on
+Pro, at most one every `NPC_STUDIO_BUILD_SECONDS` (8). Otherwise, or when the model's answer cannot be
+used, the code-only builder (`server/studio.py` `keyword_spec`) makes the game from the words of the idea.
+Every spec goes through `check_game_spec` in `server/contract.py`, which drops unknown fields, clamps
+numbers and fills missing parts; `game_setup` builds the `setup`, which always passes `check_setup`.
+
+Reply: `{game, reply, notes, source: "model"|"keywords", why?}` where `why` is `off`, `busy`, `limit` or
+`failed` when the code-only builder answered. `game` is `{id, spec, setup, cover, created, mine}`; ids are
+`made-` and ten letters or digits. A revision of your own game keeps its id; revising someone else's makes
+your own copy. A player keeps at most 24 games (409 past that).
+
+The spec (`version: 2`): `title` (44), `tagline` (90), `mode` (`runner`, `dodge`, `arena`, `timing`),
+`theme` (`dusk`, `neon`, `meadow`, `ocean`, `ember`, colours from the arcade's tokens in
+`server/game_art.json`), `rounds` (1–9), `seconds` (15–90), `difficulty`, `player` and `rival`
+(`{name, shape}`), `action` (`{kind, label}`; `jump` for runner, `shoot` or `dash` for dodge, `dash` for
+arena, `tap` for timing), `entities` (1–6 of `{id, name, role: hazard|pickup, shape, points, rate, speed,
+size}`, at least one of each role), and `goal` (`{kind: score|distance, label}`; `distance` is runner only).
+Shapes are the names in `server/game_art.json`.
+
+The `setup` names one NPC, `rival`, with decisions `pace` (`steady`, `fast_start`, `late_push`) and
+`risk` (`safe`, `greedy`), events `move`, `pickup`, `hit` and `action`, and the fact `lead`. Over HTTP,
+`/rival/sync` accepts a made game's `setup` and always uses the stored copy; `/rounds` and `/rival/line`
+accept made game ids.
+
+- `GET /studio/games`: the player's own games (`{games}`), newest first. 401 without a token.
+- `GET /studio/games/{id}`: one game, for anyone with the link (`mine` says whether it is yours). 404 when missing.
+- `GET /studio/games/{id}/cover.svg`: the cover, `image/svg+xml` under `default-src 'none'`.
+- `DELETE /studio/games/{id}`: delete your game and its cover. 401 signed out, 403 when someone else
+  made it, 404 when it is gone.
+
+### The remix designer: `POST /studio/design`
+
+`POST /studio/design` is the older remix designer (a draft over one of the arcade's games). It needs a player
 `Authorization: Bearer <token>` (a guest token is fine; without one it returns 401). Nothing is stored:
 uploads are read for this one reply and dropped. The game still builds without it, from the browser's own reader.
 
@@ -68,7 +114,7 @@ Body (JSON, at most 4.4 MB; checked by `check_studio_request` in `server/contrac
 | Field | What |
 | --- | --- |
 | `idea` | The player's message, up to 600 characters. |
-| `draft` | Optional current draft: `template` (`neon-drift`, `sky-stack`, `dash-run`, `orb-rush`, `signal-duel`, `tile-tactics`), `title` (44 characters), `rounds` (1–9), `difficulty` (`relaxed`, `standard`, `expert`). |
+| `draft` | Optional current draft: `template` (`neon-drift`, `sky-stack`, `dash-run`, `orb-rush`, `signal-duel`, `tile-tactics`, `pulse-tiles`), `title` (44 characters), `rounds` (1–9), `difficulty` (`relaxed`, `standard`, `expert`). Pulse Tiles also accepts `arena` (`neon`, `glacier`, `solar`), `object` (`tile`, `crystal`, `ring`), and `input` (`camera`, `manual`). |
 | `context` | Optional notes from earlier replies (up to 10, 240 characters each), so files are sent once. |
 | `files` | Up to 5 `{name, type, data}`, `data` base64. Types: `image/png`, `image/jpeg`, `image/webp`, `image/gif`, `application/pdf` (each up to 3 MB), `text/plain`, `text/markdown` (each up to 200 KB, UTF-8). Up to 3.2 MB together. The bytes must match the type. |
 

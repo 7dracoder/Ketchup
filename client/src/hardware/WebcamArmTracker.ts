@@ -474,7 +474,7 @@ export class WebcamArmTracker {
     };
   }
 
-  async start(videoElement?: HTMLVideoElement): Promise<boolean> {
+  async start(videoElement?: HTMLVideoElement, preferredDelegate: 'GPU' | 'CPU' = 'GPU'): Promise<boolean> {
     if (this.running) return true;
     const epoch = ++this.startEpoch;
     this.snapshot.status = 'loading';
@@ -552,7 +552,7 @@ export class WebcamArmTracker {
       this.running = true;
       this.snapshot.status = 'running';
       this.emitStatus();
-      void this.startPose(epoch);
+      void this.startPose(epoch, preferredDelegate);
       return true;
     } catch (err) {
       if (abortIfStale()) return false;
@@ -566,7 +566,7 @@ export class WebcamArmTracker {
     }
   }
 
-  private async startPose(epoch: number) {
+  private async startPose(epoch: number, preferredDelegate: 'GPU' | 'CPU') {
     try {
       if (!this.inferCanvas) {
         this.inferCanvas = document.createElement('canvas');
@@ -588,7 +588,8 @@ export class WebcamArmTracker {
           minPosePresenceConfidence: 0.35,
           minTrackingConfidence: 0.3,
         });
-        const createdLandmarker = await create('GPU').catch(() => epoch === this.startEpoch ? create('CPU') : null);
+        const createdLandmarker = preferredDelegate === 'CPU' ? await create('CPU')
+          : await create('GPU').catch(() => epoch === this.startEpoch ? create('CPU') : null);
         if (!createdLandmarker) return;
         if (epoch !== this.startEpoch) {
           createdLandmarker.close();

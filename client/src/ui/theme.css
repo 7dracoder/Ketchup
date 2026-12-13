@@ -357,6 +357,12 @@ button { font: inherit; }
 .tile-play { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 7px; background: #f4f0fb2d; color: #fff; transition: background 160ms, color 160ms; }
 .tile-play svg { width: 14px; height: 14px; }
 .cover-tile:hover .tile-play, .cover-tile:focus-visible .tile-play { background: var(--tile-accent); color: #1b1421; }
+.player-game-cover { width: 100%; aspect-ratio: 764 / 338; object-fit: cover; border-radius: var(--radius-sm); }
+.made-tile { position: relative; }
+.made-tile-menu { position: absolute; z-index: 3; top: 8px; right: 8px; width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--ink); cursor: pointer; font-size: 18px; line-height: 1; }
+.made-tile-actions { position: absolute; z-index: 4; top: 44px; right: 8px; display: grid; min-width: 120px; padding: 4px; border-radius: var(--radius-sm); background: var(--surface); border: 1px solid var(--border-strong); }
+.made-tile-actions button { padding: 8px 10px; text-align: left; border: 0; border-radius: 6px; background: none; color: var(--red); cursor: pointer; }
+.made-tile-actions button:hover { background: var(--sunken); }
 .catalog-section { margin-top: 28px; }
 .catalog-section:first-child { margin-top: 0; }
 .category-filters { display: none; }

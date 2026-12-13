@@ -94,3 +94,12 @@ def test_the_contract_checks_files_and_cleans_the_reply():
     assert check_studio_request({"idea": ""})[1][0]["about"] == "Send an idea or at least one file."
     assert studio_reply({"reply": ""}) is None
     assert studio_reply({"reply": "ok\n", "draft": {"template": "chess", "title": "Fine"}})["draft"] == {"title": "Fine"}
+
+
+def test_rhythm_design_keeps_renderable_arena_objects_and_controls():
+    draft = {"template": "pulse-tiles", "arena": "glacier", "object": "crystal", "input": "camera"}
+    request, problems = check_studio_request({"idea": "An icy rhythm game with webcam controls", "draft": draft})
+    assert not problems
+    assert request["draft"] == draft
+    reply = studio_reply({"reply": "Ready", "draft": {**draft, "object": "unknown-object"}})
+    assert reply["draft"] == {"template": "pulse-tiles", "arena": "glacier", "input": "camera"}

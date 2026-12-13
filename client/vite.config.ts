@@ -18,10 +18,10 @@ function hardwareAndMultiPagePlugin(): Plugin {
           const cleanPath = req.url.split('?')[0];
           const pages: Record<string, string> = {
             match: 'match', '3d': 'match', hardware: 'hardware', sponsor: 'sponsor',
-            'signal-duel': 'signal-duel', 'tile-tactics': 'tile-tactics',
+            'signal-duel': 'signal-duel', 'tile-tactics': 'tile-tactics', 'pulse-tiles': 'pulse-tiles',
             'sky-stack': 'sky-stack',
             'dash-run': 'dash-run',
-            'neon-drift': 'neon-drift', 'orb-rush': 'orb-rush', profile: 'profile', create: 'create',
+            'neon-drift': 'neon-drift', 'orb-rush': 'orb-rush', profile: 'profile', create: 'create', made: 'made',
           };
           const page = pages[cleanPath.replace(/^\/|\/$/g, '')];
           if (page) {
@@ -78,9 +78,11 @@ export default defineConfig({
         profile: path.resolve(__dirname, 'profile.html'),
         sponsor: path.resolve(__dirname, 'sponsor.html'),
         create: path.resolve(__dirname, 'create.html'),
+        made: path.resolve(__dirname, 'made.html'),
         match: path.resolve(__dirname, 'match.html'),
         hardware: path.resolve(__dirname, 'hardware.html'),
         signalDuel: path.resolve(__dirname, 'signal-duel.html'),
+        pulseTiles: path.resolve(__dirname, 'pulse-tiles.html'),
         tileTactics: path.resolve(__dirname, 'tile-tactics.html'),
         'sky-stack': path.resolve(__dirname, 'sky-stack.html'),
         'dash-run': path.resolve(__dirname, 'dash-run.html'),

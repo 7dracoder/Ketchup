@@ -66,3 +66,15 @@ def take_login(state):
     with pool.connection() as db:
         row = db.execute("DELETE FROM ketchup_docs WHERE kind='login' AND id=%s RETURNING value", (state,)).fetchone()
         return row["value"] if row else None
+
+
+def find(kind, field, value):
+    """Every document of one kind whose top-level `field` equals `value`."""
+    with pool.connection() as db:
+        rows = db.execute("SELECT value FROM ketchup_docs WHERE kind=%s AND value->>%s=%s", (kind, field, value)).fetchall()
+        return [row["value"] for row in rows]
+
+
+def delete(kind, key):
+    with pool.connection() as db:
+        db.execute("DELETE FROM ketchup_docs WHERE kind=%s AND id=%s", (kind, key))
