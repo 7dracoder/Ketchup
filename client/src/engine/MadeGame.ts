@@ -80,19 +80,13 @@ export class MadeRound {
     this.random = () => { state = (state * 16807) % 2147483647; return state / 2147483647; };
     if (spec.mode === 'dodge') this.player = { ...this.player, x: 50, y: HEIGHT - 6 };
     if (spec.mode === 'arena') this.player = { ...this.player, x: 20, y: HEIGHT / 2 };
-    this.trackLength = spec.seconds * RUN_SPEED * .92;
+    this.trackLength = spec.seconds * RUN_SPEED * .76;
     if (spec.mode === 'arena') for (let i = 0; i < 4; i++) this.spawn(this.pickups[i % this.pickups.length]);
     if (spec.mode === 'timing') this.nextOrder();
   }
 
   get progress() { return clamp(this.time / this.spec.seconds, 0, 1); }
   get left() { return Math.max(0, this.spec.seconds - this.time); }
-
-  /** Points per second a decent player earns here; the simulated rivals aim for the same. */
-  private expectedRate() {
-    const gain = this.pickups.reduce((sum, e) => sum + e.rate * e.points, 0);
-    return this.spec.mode === 'dodge' ? gain * .5 + this.hazards.reduce((s, e) => s + e.rate, 0) * .35 : gain * .48;
-  }
 
   private spawn(kind: Entity) {
     const r = 2.2 * kind.size;
@@ -109,6 +103,21 @@ export class MadeRound {
       thing = { kind, x: 8 + this.random() * (WIDTH - 16), y: 8 + this.random() * (HEIGHT - 16), vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, r, alive: true };
     }
     this.things.push(thing);
+    if (mode === 'runner' || mode === 'dodge') this.rivalTakes(kind);
+  }
+
+  /** The unseen rival plays the same stream of things the player sees: each one is a chance for it too. */
+  private rivalTakes(kind: Entity) {
+    const greedy = this.risk === 'greedy';
+    // Tuned with src/engine/simMadeGame.ts so a fair scripted player wins a little over half the rounds.
+    const skill = (this.spec.mode === 'runner' ? .27 : .6) * this.factor * paceAt(this.pace, this.progress);
+    if (kind.role === 'pickup') {
+      if (this.random() < Math.min(.92, skill * (greedy ? 1.2 : 1))) this.rival.score += kind.points;
+    } else if (this.random() < (greedy ? .28 : .12) / this.factor) {
+      this.rival.score = Math.max(0, this.rival.score + kind.points);
+    } else if (this.spec.mode === 'dodge' && this.spec.action.kind === 'shoot' && this.random() < skill * .8) {
+      this.rival.score += 1;
+    }
   }
 
   private nextOrder() {
@@ -156,7 +165,7 @@ export class MadeRound {
       if (p.y >= GROUND) p.vy = 0;
       const speed = RUN_SPEED * (p.hurt > 0 ? .55 : p.dash > 0 ? 1.35 : 1);
       this.distance += speed * dt;
-      const rivalSpeed = RUN_SPEED * .96 * this.factor * paceAt(this.pace, this.progress) * (this.risk === 'greedy' ? (this.random() < .02 ? .2 : 1.05) : 1);
+      const rivalSpeed = RUN_SPEED * .74 * this.factor * paceAt(this.pace, this.progress) * (this.risk === 'greedy' ? (this.random() < .02 ? .2 : 1.05) : 1);
       this.rivalDistance += rivalSpeed * dt;
     } else if (mode === 'dodge') {
       const speed = 42 * (p.dash > 0 ? 1.8 : 1);
@@ -215,15 +224,6 @@ export class MadeRound {
     }
     this.things = this.things.filter(t => t.alive);
 
-    // Simulated rivals bank points at the rate a decent player would, bent by pace and risk.
-    if (mode === 'runner' || mode === 'dodge') {
-      const greedy = this.risk === 'greedy';
-      this.rivalBank += this.expectedRate() * this.factor * paceAt(this.pace, this.progress) * (greedy ? 1.18 : 1) * dt * (.6 + this.random() * .8);
-      if (greedy && this.random() < dt * .25 && this.hazards[0]) this.rivalBank += this.hazards[0].points;
-      while (this.rivalBank >= 1) { this.rival.score++; this.rivalBank--; }
-      this.rivalBank = Math.max(-2, this.rivalBank);
-    }
-
     if (this.time >= this.nextSample) {
       this.nextSample = this.time + .8;
       events.push({ name: 'move', data: { zone: zoneOf(mode === 'timing' ? this.needle * WIDTH : p.x) } });
@@ -254,12 +254,12 @@ export class MadeRound {
       : Math.hypot(t.x - r.x, t.y - r.y) + (danger(t) ? 40 : 0);
     const target = pickups.sort((a, b) => score(a) - score(b))[0];
     if (!target) return;
-    const speed = 22 * this.factor * paceAt(this.pace, this.progress);
+    const speed = 34 * this.factor * paceAt(this.pace, this.progress);
     const angle = Math.atan2(target.y - r.y, target.x - r.x);
     r.x = clamp(r.x + Math.cos(angle) * speed * dt, 3, WIDTH - 3);
     r.y = clamp(r.y + Math.sin(angle) * speed * dt, 3, HEIGHT - 3);
     const hit = this.things.find(h => h.kind.role === 'hazard' && Math.hypot(h.x - r.x, h.y - r.y) < h.r + 2);
-    if (hit && this.random() < dt * 4) r.score = Math.max(0, r.score + hit.kind.points);
+    if (hit && this.random() < dt * 1.5) r.score = Math.max(0, r.score + hit.kind.points);
   }
 
   private stepTiming(dt: number, pressed: boolean, events: MadeEvent[]) {
@@ -269,10 +269,10 @@ export class MadeRound {
     this.needle = (Math.sin(this.time * sweep * Math.PI) + 1) / 2;
     order.left -= dt;
     // The rival works its own station: a hit chance per order, bent by pace and risk.
-    this.rivalBank += dt / (3.4 / Math.max(.6, order.kind.speed));
+    this.rivalBank += dt / (.75 / Math.max(.6, order.kind.speed));
     if (this.rivalBank >= 1) {
       this.rivalBank--;
-      const chance = clamp(.58 * this.factor * paceAt(this.pace, this.progress), .1, .95);
+      const chance = clamp(.7 * this.factor * paceAt(this.pace, this.progress), .1, .95);
       const roll = this.random();
       if (roll < chance * (this.risk === 'greedy' ? .55 : .3)) this.rival.score += order.kind.points * 2;
       else if (roll < chance) this.rival.score += order.kind.points;

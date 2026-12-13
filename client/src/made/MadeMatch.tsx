@@ -46,7 +46,8 @@ function paint(ctx: CanvasRenderingContext2D, game: MadeRound, scale: number) {
   for (let x = -drift; x < WIDTH + 10; x += 10) { ctx.beginPath(); ctx.moveTo(x * s, 0); ctx.lineTo(x * s, h); ctx.globalAlpha = .25; ctx.stroke(); }
   for (let y = spec.mode === 'dodge' ? drift : 0; y < HEIGHT; y += 10) { ctx.beginPath(); ctx.moveTo(0, y * s); ctx.lineTo(w, y * s); ctx.stroke(); }
   ctx.globalAlpha = 1;
-  const color = (role: string, index: number) => role === 'hazard' ? them : [accent, you, them][index % 3];
+  // Hazards always wear the rival's colour; pickups never do, so the two read apart at a glance.
+  const color = (role: string, index: number) => role === 'hazard' ? them : [accent, you][index % 2];
 
   if (spec.mode === 'timing') {
     const order = game.order;
